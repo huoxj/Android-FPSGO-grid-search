@@ -37,6 +37,7 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     # heavy_group_num = 按负载取前 N 个线程划进 heavy 组；>核数等价于全划入。
     # 等价区收窄到 0..2（图里「431 架构建议 1」）。
     "heavy_group_num": ([0, 1, 2], [0.25, 0.5, 0.25]),
+    # 技术员建议 0-3（内核允许 0..50，但 >3 没依据）
     "second_group_num": ([0, 1, 2, 3], None),
     # 绑核方案（fbt_cpu.c:103-110 的枚举 + 1236-1268 的 switch）：
     #   0 NONE 不干预 / 1 B heavy绑大核 / 2 B_ADJ heavy不干预
@@ -44,9 +45,6 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     # 5 NOT_USED 与 0 等效（都什么都不做），6 USERDEFINE 需要 cpumask_* 配套否则 -EINVAL。
     "boost_affinity": ([0, 1, 2, 3, 4], None),
     # 算力打折 %：101..199 是「反向加成」，语义可疑；<60% 折算后接近掐死
-    "separate_pct_b": (list(range(60, 101, 10)), None),
-    "separate_pct_m": (list(range(60, 101, 10)), None),
-    "separate_pct_other": (list(range(60, 101, 10)), None),
     # 开关 / 档位
     "separate_aa": ([0, 1], None),
     "gcc_enable": ([1, 2], None),
@@ -62,6 +60,16 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     # 1 单位 = 0.1 fps（gcc=2 生效），默认 -1；-20 ≈ 目标 118
     "expected_fps_margin": ([-30, -20, -10, -1, 0, 10], None),
     "blc_boost": (list(range(90, 101)), None),
+    # ── 厂商 v7.0 独有 ──
+    # 0 = 不打折（关），所以不能按 0..100 均匀扫：中间值等于掐死。
+    # 取「关」+ 70..100 的合理带。
+    "separate_pct_b": ([0, 70, 80, 90, 100], None),
+    "separate_pct_m": ([0, 70, 80, 90, 100], None),
+    "separate_pct_other": ([0, 70, 80, 90, 100], None),
+    "ultra_rescue": ([0, 1], None),
+    "cm_big_cap": ([80, 85, 90, 95, 100], None),
+    # 有符号：负数提前触发。设备当前 1000000（约 1ms，若单位是 ns）
+    "cm_tdiff": ([-2000000, -1000000, 0, 1000000], None),
 }
 
 # 序约束 (higher, lower)：要求 higher >= lower，违反的整组丢弃。

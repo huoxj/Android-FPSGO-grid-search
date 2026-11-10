@@ -220,6 +220,27 @@ class FpsgoParams(BaseModel):
         description="gcc v2 / RL quota 增量上限（±100）",
     )
 
+    # ── 厂商 v7.0 独有（设备实测节点存在；本地 fpsgo_v8 树里没有）──
+    # 依据：/mnt/z1/cxliu/agent_wiki_vendor/fpsgo-mtk-v7 的二进制反查。
+    ultra_rescue: int | None = sysfs_field(
+        "/sys/kernel/fpsgo/fbt/ultra_rescue", default=None, ge=0, le=1,
+        abbr="ultra",
+        description="重载游戏在 rescue 阶段抬 DDR；被 fbt_set_limit(4)/fbt_do_jerk_boost/"
+                    "fbt_check_max_blc_locked 读",
+    )
+    cm_big_cap: int | None = sysfs_field(
+        "/sys/module/mtk_fpsgo/parameters/cm_big_cap", default=None, ge=0, le=100,
+        abbr="cm_cap",
+        description="负载阈值%；fbt_check_cm_limit 里 loading>cap 才继续往下走（cmp+b.le）",
+    )
+    cm_tdiff: int | None = sysfs_field(
+        "/sys/module/mtk_fpsgo/parameters/cm_tdiff", default=None,
+        ge=-100000000, le=100000000,
+        abbr="cm_td",
+        description="触发时间差，有符号（ldrsw）：ts+cm_tdiff 与另一时间戳比较，"
+                    "负数=提前触发；设备当前 1000000",
+    )
+
     # ── gcc v2 的 RL 模块（全局 module_param，内核不做边界校验）──
     # 设备实测：/sys/module/mtk_fpsgo/parameters/rl_expect_fps_margin = -1。
     # 它是 per-pid expected_fps_margin 的全局初值；per-pid 有值时以 per-pid 为准。
