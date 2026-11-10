@@ -34,6 +34,11 @@ blc_boost     = "90..100 step 1"
 参数名必须是 `src/models/fpsgo_params.py` 里声明的字段；越界会在撒点阶段就被
 pydantic 拦住，不会等到跑完一局才发现。
 
+模型现在有 32 个字段：22 个原有（每局必写）+ 10 个 2026-11 从 fpsgo_v8 源码新增的
+（`boost_affinity`、`heavy_group_num`、`second_group_num`、`separate_pct_b/m/other`、
+`quota_v2_diff_clamp_min/max`、`rl_learning_rate_p/n`）。
+**新字段默认 None = 不写**，只在你要搜它时才碰设备——避免把厂商调好的值刷成我们的默认值。
+
 ### 2. 跑
 
 ```bash

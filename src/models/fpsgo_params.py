@@ -173,6 +173,67 @@ class FpsgoParams(BaseModel):
         description="分离 AA 分组开关 (0=关, 1=开)",
     )
 
+
+    # ── 重负载分组（per-pid，2026-11 从 fpsgo_v8 源码核实）──
+    # 边界取自 fbt_cpu.c 的 attr 写入口校验，不是文档估计值。
+    # 默认 None = 不写，保持设备当前值（apply 会跳过 None）。
+    boost_affinity: int | None = fbt_field(
+        default=None, ge=0, le=6,
+        abbr="baff",
+        description="重负载绑核方案 0=off，1..6 不同绑法（<FPSGO_BAFFINITY_TOTAL=7）",
+    )
+    heavy_group_num: int | None = fbt_field(
+        default=None, ge=0, le=10,
+        abbr="hgn",
+        description="heavy 组数量，0=auto（fallback 到 max_cl_core_num）",
+    )
+    second_group_num: int | None = fbt_field(
+        default=None, ge=0, le=50,
+        abbr="sgn",
+        description="second 组数量（内核允许 0..50，不是文档说的 0..3）",
+    )
+    # 这三个只在 separate_aa 与 boost_affinity 同时非零时生效
+    # （fbt_cpu.c:2333 的三连条件），单开无效。
+    separate_pct_b: int | None = fbt_field(
+        default=None, ge=0, le=199,
+        abbr="pct_b",
+        description="大核组算力打折 %，0=不打折，受 limit 到 100",
+    )
+    separate_pct_m: int | None = fbt_field(
+        default=None, ge=0, le=199,
+        abbr="pct_m",
+        description="中核组算力打折 %，0=不打折，受 limit 到 100",
+    )
+    separate_pct_other: int | None = fbt_field(
+        default=None, ge=0, le=100,
+        abbr="pct_o",
+        description="其它组算力打折 %（内核默认 100）",
+    )
+    quota_v2_diff_clamp_min: int | None = fbt_field(
+        default=None, ge=-100, le=100,
+        abbr="q2_min",
+        description="gcc v2 / RL quota 增量下限（±100）",
+    )
+    quota_v2_diff_clamp_max: int | None = fbt_field(
+        default=None, ge=-100, le=100,
+        abbr="q2_max",
+        description="gcc v2 / RL quota 增量上限（±100）",
+    )
+
+    # ── gcc v2 的 RL 模块（全局 module_param，内核不做边界校验）──
+    rl_learning_rate_p: int | None = sysfs_field(
+        "/sys/module/mtk_fpsgo/parameters/rl_learning_rate_p",
+        default=None, ge=0, le=100,
+        abbr="rl_lrp",
+        description="RL 学习率（正向），内核默认 10，无 clamp，改错会影响整个 gcc v2",
+    )
+    rl_learning_rate_n: int | None = sysfs_field(
+        "/sys/module/mtk_fpsgo/parameters/rl_learning_rate_n",
+        default=None, ge=0, le=100,
+        abbr="rl_lrn",
+        description="RL 学习率（负向），内核默认 10，无 clamp",
+    )
+
     @classmethod
     def default(cls) -> "FpsgoParams":
         return cls()
@@ -193,6 +254,9 @@ class FpsgoParams(BaseModel):
             # 有些节点回读带前缀（如 "separate_aa enable: 0"），取最后一个整数
             nums = re.findall(r"-?\d+", raw)
             if not nums:
+                if name in _OPTIONAL:
+                    vals[name] = None
+                    continue
                 failures.append(f"{node} (raw={raw!r})")
             else:
                 vals[name] = int(nums[-1])
@@ -209,7 +273,8 @@ class FpsgoParams(BaseModel):
                 f"Failed to read fbt params for tgid={tgid} "
                 f"from {_RENDER_INFO_PARAMS_PATH}"
             )
-        missing = [name for name, _ in wanted if name not in fbt_read]
+        missing = [name for name, _ in wanted
+                   if name not in fbt_read and name not in _OPTIONAL]
         if missing:
             raise RuntimeError(
                 f"fbt params missing fields for tgid={tgid}: {missing}"
@@ -227,10 +292,14 @@ class FpsgoParams(BaseModel):
 
         # 2. per-pid fbt 通道（cmd = 字段名）
         for name, _ in _FBT_FIELDS:
+            if d[name] is None:      # 未设置 = 不碰设备当前值
+                continue
             adb_shell(f"echo '{name} s {tgid} {d[name]}' > {_FBT_ATTR_PATH}")
 
         # 3. sysfs 通道
         for name, fi in _SYSFS_FIELDS:
+            if d[name] is None:
+                continue
             node = _io(fi)["node"]
             adb_shell(f"echo {d[name]} > {node}")
 
@@ -385,4 +454,6 @@ def _partition_fields() -> tuple[
 
 
 _FBT_FIELDS, _SYSFS_FIELDS = _partition_fields()
+# 默认值是 None 的字段 = 可选：设备上没有它也不算读失败。
+_OPTIONAL = {n for n, fi in FpsgoParams.model_fields.items() if fi.default is None}
 
