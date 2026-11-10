@@ -45,25 +45,13 @@ value_fps_floor = 118.0
 space_trials = 50
 space_seed = 24
 
-# 每条 = 元组的一个维度。三种写法：
-#   "lo..hi step s"     均匀整数格子（两端含）
-#   [v1, v2, ...]       显式候选（档位 / flag）
-#   {v = 权重, ...}     加权候选——某个值该多试几次时用它
-#
-# 声明的是「值得试的范围」，不是「内核允许的范围」。后者只是安全网：
-# 比如 heavy_group_num 内核收 0..10，但 >核数等价于"全部划进 heavy"，
-# 声明 0..10 有 6/11 的点是白跑。
-[space]
-# limit_cfreq      = "2300000..2800000 step 100000"
-# limit_cfreq_m    = "2000000..2600000 step 100000"
-# gcc_enable       = [1, 2]
-# heavy_group_num  = { 0 = 0.25, 1 = 0.5, 2 = 0.25 }
-
-# 序约束：higher >= lower，违反的组合直接丢弃（在可行域上均匀采样，
-# 不是"先抽一个再抽另一个"，后者会让两个轴的边际分布都偏）。
-# [[order]]
-# higher = "limit_rfreq"
-# lower  = "limit_cfreq"
+# 只写「这一轮变化哪些参数」。取值集合、权重、参数间的序约束都硬编码在
+# src/fpsgo_params_space.py 的 SPEC / CONSTRAINTS 里——这里改不动它们，
+# 列进来的参数必须在 SPEC 里有准备，否则启动就报错。
+space_params = [
+    "gcc_enable",
+    "limit_cfreq",
+]
 
 [power]
 enable = true

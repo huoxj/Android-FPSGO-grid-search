@@ -128,11 +128,11 @@ class Config(BaseSettings):
         description="FPSGO param axes for grid search. Key 'a,b' = joint axis"
     )
 
-    # Declarative space for random sampling (takes precedence over `grid`).
-    # Each entry: "lo..hi step s" (integer grid) or [v1, v2, ...] (enum/flag).
-    space: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Param space for random sampling: 'p' = \"lo..hi step s\" or [v...]"
+    # 只声明「哪些参数变化」；取值集合和序约束硬编码在 fpsgo_params_space.py。
+    space_params: list[str] = Field(
+        default_factory=list,
+        description="Param names to vary; values live in SPEC "
+                    "(fpsgo_params_space.py)"
     )
     space_trials: int = Field(
         default=50, ge=1,
@@ -141,13 +141,6 @@ class Config(BaseSettings):
     space_seed: int | None = Field(
         default=None,
         description="Seed for the space sampler; None = a fresh random seed"
-    )
-    # 序关系约束：只在可行域上采样（拒绝采样）。
-    # [[order]]  higher = "limit_rfreq"  lower = "limit_cfreq"
-    order: list[dict[str, str]] = Field(
-        default_factory=list,
-        description="Monotonic constraints: each item {higher, lower} means "
-                    "higher >= lower; violated draws are rejected"
     )
     # Ranking score: V = power_mw + lambda * max(0, fps_floor - fps).
     # lambda is the price (mW) of one missing frame; a stricter lambda means
