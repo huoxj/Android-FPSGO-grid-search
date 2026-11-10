@@ -142,6 +142,13 @@ class Config(BaseSettings):
         default=None,
         description="Seed for the space sampler; None = a fresh random seed"
     )
+    # 序关系约束：只在可行域上采样（拒绝采样）。
+    # [[order]]  higher = "limit_rfreq"  lower = "limit_cfreq"
+    order: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Monotonic constraints: each item {higher, lower} means "
+                    "higher >= lower; violated draws are rejected"
+    )
     # Ranking score: V = power_mw + lambda * max(0, fps_floor - fps).
     # lambda is the price (mW) of one missing frame; a stricter lambda means
     # "rather spend power than drop a frame".
