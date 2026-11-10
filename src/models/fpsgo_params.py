@@ -195,17 +195,17 @@ class FpsgoParams(BaseModel):
     # 这三个只在 separate_aa 与 boost_affinity 同时非零时生效
     # （fbt_cpu.c:2333 的三连条件），单开无效。
     separate_pct_b: int | None = fbt_field(
-        default=None, ge=0, le=199,
+        default=None, dump_name="pct_b", ge=0, le=199,
         abbr="pct_b",
         description="大核组算力打折 %，0=不打折，受 limit 到 100",
     )
     separate_pct_m: int | None = fbt_field(
-        default=None, ge=0, le=199,
+        default=None, dump_name="pct_m", ge=0, le=199,
         abbr="pct_m",
         description="中核组算力打折 %，0=不打折，受 limit 到 100",
     )
     separate_pct_other: int | None = fbt_field(
-        default=None, ge=0, le=100,
+        default=None, dump_name="pct_other", ge=0, le=100,
         abbr="pct_o",
         description="其它组算力打折 %（内核默认 100）",
     )
@@ -221,6 +221,14 @@ class FpsgoParams(BaseModel):
     )
 
     # ── gcc v2 的 RL 模块（全局 module_param，内核不做边界校验）──
+    # 设备实测：/sys/module/mtk_fpsgo/parameters/rl_expect_fps_margin = -1。
+    # 它是 per-pid expected_fps_margin 的全局初值；per-pid 有值时以 per-pid 为准。
+    rl_expect_fps_margin: int | None = sysfs_field(
+        "/sys/module/mtk_fpsgo/parameters/rl_expect_fps_margin",
+        default=None, ge=-1000, le=1000,
+        abbr="rl_exp",
+        description="全局 fps margin 初值（默认 -1=不调），per-pid expected_fps_margin 覆盖它",
+    )
     rl_learning_rate_p: int | None = sysfs_field(
         "/sys/module/mtk_fpsgo/parameters/rl_learning_rate_p",
         default=None, ge=0, le=100,
