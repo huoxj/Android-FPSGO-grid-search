@@ -42,21 +42,22 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     "gcc_enable": ([1, 2], None),
     "rescue_enable": ([0, 1], None),
     "rescue_second_group": ([0, 1], None),
-    "qr_t2wnt_x": (list(range(-100, 101, 10)), None),
-    "qr_t2wnt_y_p": (list(range(0, 101, 10)), None),
-    "qr_t2wnt_y_n": (list(range(0, 101, 10)), None),
-    "rescue_enhance_f": (list(range(0, 101, 5)), None),
+    "qr_t2wnt_x": (list(range(-100, 101)), None),
+    "qr_t2wnt_y_p": (list(range(0, 101)), None),
+    "qr_t2wnt_y_n": (list(range(0, 101)), None),
+    "rescue_enhance_f": (list(range(0, 101)), None),
     "gcc_fps_margin": ([-200, -100, 0, 100, 118, 120], None),
     "expected_fps_margin": ([-30, -20, -10, -1, 0, 10], None),
     # 1 单位 = 0.1 fps。默认 -1 = 未设置 -> per-pid 不覆盖，全局 rl_expect_fps_margin 生效
-    "rl_expect_fps_margin": (list(range(-25, 11, 5)), None),
+    "rl_expect_fps_margin": (list(range(-25, 11)), None),
     "blc_boost": (list(range(90, 101)), None),
-    # 0 = 不打折（关），所以不扫 0..100：中间值等于掐死
-    "separate_pct_b": (list(range(80, 101, 5)), None),
-    "separate_pct_m": (list(range(80, 101, 5)), None),
-    "separate_pct_other": (list(range(80, 101, 5)), None),
+    # 0 = 不打折（关），所以不扫 0..100：中间值等于掐死。
+    # 未指定步长的一律 step 1：TPE 按连续量建模，密网格不会浪费预算。
+    "separate_pct_b": (list(range(80, 101)), None),
+    "separate_pct_m": (list(range(80, 101)), None),
+    "separate_pct_other": (list(range(80, 101)), None),
     "ultra_rescue": ([0, 1], None),
-    "cm_big_cap": (list(range(80, 101, 5)), None),
+    "cm_big_cap": (list(range(80, 101)), None),
     "cm_tdiff": (list(range(-10_000_000, 10_000_001, 100_000)), None),
     "filter_frame_kmin": ([1, 2, 3, 4, 5, 6], None),
 }
