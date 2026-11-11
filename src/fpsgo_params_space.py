@@ -2,15 +2,13 @@
 
 分工：
   * `config.toml` 只写「这一轮变化哪些参数」：
-        space_params = ["limit_cfreq", "limit_rfreq", "heavy_group_num"]
+        space_params = ["limit_cfreq", "limit_rfreq", "separate_aa", ...]
         space_trials = 50
-  * 每个参数的**取值集合与权重**硬编码在下面的 `SPEC`（用户口述，我维护）。
-    列进 space_params 但 SPEC 里没有的参数当场报错——不猜范围。
-  * **参数之间的序约束**硬编码在 `CONSTRAINTS`，不配置化。
+  * 取值集合、定死值、派生规则、约束全部硬编码在本文件（用户口述，我维护）。
+  * 列进 space_params 但这里没准备 -> 当场报错，不猜范围。
 
 为什么取值不进配置：内核允许的范围只是"不会崩"，不是"值得试"。
-`heavy_group_num` 收 0..10，但 >核数等价于"全划进 heavy"；这类等价区必须收窄，
-收窄的依据是源码 + 历史实测，配置文件表达不了。
+收窄/派生的依据是源码 + 历史实测，配置文件表达不了。
 """
 import logging
 import random
@@ -23,75 +21,84 @@ log = logging.getLogger(__name__)
 
 K = 1000
 
-# 参数名 -> (取值列表, 权重 or None)。权重 None = 均匀。
+# ── 每一点都必须写进去的定死值（不必列进 space_params）──────────────
+FIXED: dict[str, int] = {
+    "gcc_enable": 2,        # 定死走 vendor RL
+    "heavy_group_num": 1,   # 44 架构建议 1~2，取 1
+    "blc_boost": 100,       # 图里注"不建议调，浪费功耗"
+}
+
+# ── 自由轴：参数名 -> (取值列表, 权重 or None) ────────────────────
 SPEC: dict[str, tuple[list[int], list[float] | None]] = {
-    # 频率上限（kHz）。不收窄：低值掉帧，但「压频换省电」正是要探的方向，
-    # 交给 V 的罚项淘汰，而不是靠预设区间排除。
-    "limit_cfreq": (list(range(2100 * K, 2800 * K + 1, 100 * K)), None),
-    "limit_rfreq": (list(range(2100 * K, 2800 * K + 1, 100 * K)), None),
-    "limit_cfreq_m": (list(range(2000 * K, 2600 * K + 1, 100 * K)), None),
-    "limit_rfreq_m": (list(range(2000 * K, 2600 * K + 1, 100 * K)), None),
-    # 容量上限百分比，0 = 不限
+    # 频率上限（kHz）。2.1~2.6G，步进 0.1G
+    "limit_cfreq": (list(range(2100 * K, 2600 * K + 1, 100 * K)), None),
+    "limit_rfreq": (list(range(2100 * K, 2600 * K + 1, 100 * K)), None),
+    # 容量上限百分比，0 = 不限（本轮不用）
     "limit_uclamp": ([0, 50, 60, 70, 80, 90, 99], None),
     "limit_ruclamp": ([0, 50, 60, 70, 80, 90, 99], None),
-    # heavy_group_num = 按负载取前 N 个线程划进 heavy 组；>核数等价于全划入。
-    # 等价区收窄到 0..2（图里「431 架构建议 1」）。
-    "heavy_group_num": ([0, 1, 2], [0.25, 0.5, 0.25]),
-    # 技术员建议 0-3（内核允许 0..50，但 >3 没依据）
     "second_group_num": ([0, 1, 2, 3], None),
-    # 绑核方案（fbt_cpu.c:103-110 的枚举 + 1236-1268 的 switch）：
-    #   0 NONE 不干预 / 1 B heavy绑大核 / 2 B_ADJ heavy不干预
-    #   3 B_M heavy绑大+中 / 4 L_R 按 heavy/second/其它三档分别绑
-    # 5 NOT_USED 与 0 等效（都什么都不做），6 USERDEFINE 需要 cpumask_* 配套否则 -EINVAL。
     "boost_affinity": ([0, 1, 2, 3, 4], None),
-    # 算力打折 %：101..199 是「反向加成」，语义可疑；<60% 折算后接近掐死
-    # 开关 / 档位
     "separate_aa": ([0, 1], None),
     "gcc_enable": ([1, 2], None),
     "rescue_enable": ([0, 1], None),
     "rescue_second_group": ([0, 1], None),
-    # QR 偏移：历史 -50..30，-30 最优（1105 实测，越大 fps 越低）
-    "qr_t2wnt_x": (list(range(-50, 31, 10)), None),
-    "qr_t2wnt_y_p": (list(range(0, 31, 10)), None),
-    "qr_t2wnt_y_n": (list(range(0, 31, 10)), None),
-    "rescue_enhance_f": ([25, 30, 35, 40], None),
-    # 1 单位 = 0.01 fps（仅 gcc=1 生效）；118/120 是 +1.18/1.20 fps 的目标
+    "qr_t2wnt_x": (list(range(-100, 101, 10)), None),
+    "qr_t2wnt_y_p": (list(range(0, 101, 10)), None),
+    "qr_t2wnt_y_n": (list(range(0, 101, 10)), None),
+    "rescue_enhance_f": (list(range(0, 101, 5)), None),
     "gcc_fps_margin": ([-200, -100, 0, 100, 118, 120], None),
-    # 1 单位 = 0.1 fps（gcc=2 生效），默认 -1；-20 ≈ 目标 118
     "expected_fps_margin": ([-30, -20, -10, -1, 0, 10], None),
+    # 1 单位 = 0.1 fps。默认 -1 = 未设置 -> per-pid 不覆盖，全局 rl_expect_fps_margin 生效
+    "rl_expect_fps_margin": (list(range(-25, 11, 5)), None),
     "blc_boost": (list(range(90, 101)), None),
-    # ── 厂商 v7.0 独有 ──
-    # 0 = 不打折（关），所以不能按 0..100 均匀扫：中间值等于掐死。
-    # 取「关」+ 70..100 的合理带。
-    "separate_pct_b": ([0, 70, 80, 90, 100], None),
-    "separate_pct_m": ([0, 70, 80, 90, 100], None),
-    "separate_pct_other": ([0, 70, 80, 90, 100], None),
+    # 0 = 不打折（关），所以不扫 0..100：中间值等于掐死
+    "separate_pct_b": (list(range(80, 101, 5)), None),
+    "separate_pct_m": (list(range(80, 101, 5)), None),
+    "separate_pct_other": (list(range(80, 101, 5)), None),
     "ultra_rescue": ([0, 1], None),
-    "cm_big_cap": ([80, 85, 90, 95, 100], None),
-    # 有符号：负数提前触发。设备当前 1000000（约 1ms，若单位是 ns）
-    "cm_tdiff": ([-2000000, -1000000, 0, 1000000], None),
+    "cm_big_cap": (list(range(80, 101, 5)), None),
+    "cm_tdiff": (list(range(-10_000_000, 10_000_001, 100_000)), None),
+    "filter_frame_kmin": ([1, 2, 3, 4, 5, 6], None),
 }
 
-# 序约束 (higher, lower)：要求 higher >= lower，违反的整组丢弃。
-# 在可行域上均匀采样（不是「先抽高的再抽低的」），后者会让两个轴边际都偏。
-CONSTRAINTS: list[tuple[str, str]] = [
-    ("limit_rfreq", "limit_cfreq"),
-    ("limit_rfreq_m", "limit_cfreq_m"),
+# ── 派生轴：值 = 基准轴 - delta。不进 space_params 独立采样。────────
+# _m（中核）不超过不带后缀的（大核），差距 0~0.2GHz；
+# separate_aa=0 时差值强制 0（_m 与主轴相同，因为这个条件下 _m 不被使用）。
+DERIVED: dict[str, tuple[str, tuple[int, ...]]] = {
+    "limit_cfreq_m": ("limit_cfreq", (0, 100 * K, 200 * K)),
+    "limit_rfreq_m": ("limit_rfreq", (0, 100 * K, 200 * K)),
+}
+
+# ── 条件钉死：(门禁轴, 门禁值) -> {被钉死的轴: 值} ────────────────
+PIN: list[tuple[tuple[str, int], dict[str, int]]] = [
+    # separate_aa=0 时分组无意义（fbt_task_cap 走 else 分支，不分组）
+    (("separate_aa", 0), {"second_group_num": 0}),
+    # boost_affinity=0 时没有绑核，b/m 的打折失去意义
+    (("boost_affinity", 0), {"separate_pct_b": 100, "separate_pct_m": 100}),
+]
+
+# 频率约束：(高, 低, 最大差值)。差值为 None 表示只要求高 >= 低。
+FREQ_CONSTRAINTS: list[tuple[str, str, int | None]] = [
+    ("limit_rfreq", "limit_cfreq", 2000 * K),   # 上界 2G，当前网格够不着
 ]
 
 
 def _axes() -> dict[str, tuple[list[int], list[float] | None]]:
-    """config 选的参数 -> 对应的取值集合。"""
-    picked = list(get_config().space_params)
+    picked = [p for p in get_config().space_params]
     if not picked:
         raise ValueError("space_params is empty - list the params to vary")
-    missing = [p for p in picked if p not in SPEC]
+    missing = [p for p in picked
+               if p not in SPEC and p not in DERIVED and p not in FIXED]
     if missing:
         raise ValueError(
             f"no value spec for {missing}: add them to SPEC in "
             "fpsgo_params_space.py (the kernel's legal range is not a "
             "search range)")
-    return {p: SPEC[p] for p in picked}
+    for name, (base, _) in DERIVED.items():
+        if name in picked and base not in picked:
+            raise ValueError(f"{name} is derived from {base}, "
+                             f"so {base} must be in space_params too")
+    return {p: SPEC[p] for p in picked if p in SPEC}
 
 
 def space_axes() -> dict[str, list[int]]:
@@ -99,11 +106,21 @@ def space_axes() -> dict[str, list[int]]:
     return {name: vals for name, (vals, _) in _axes().items()}
 
 
+def _ok(cand: dict) -> bool:
+    for hi, lo, max_gap in FREQ_CONSTRAINTS:
+        if hi not in cand or lo not in cand:
+            continue
+        gap = cand[hi] - cand[lo]
+        if gap < 0 or (max_gap is not None and gap > max_gap):
+            return False
+    return True
+
+
 def get_space_samples() -> list[dict]:
     """Draw `space_trials` distinct points; fail loudly on a bad axis."""
     cfg = get_config()
+    picked = list(cfg.space_params)
     axes = _axes()
-    cons = [(hi, lo) for hi, lo in CONSTRAINTS if hi in axes and lo in axes]
 
     total = 1
     for vals, _ in axes.values():
@@ -115,32 +132,42 @@ def get_space_samples() -> list[dict]:
 
     names = list(axes)
     rng = random.Random(cfg.space_seed)
-    seen: set[tuple] = set()
+    seen: set = set()
     samples: list[dict] = []
     rejected = 0
-    # 整组拒绝：约束作用在完整元组上，剩下的点仍在可行域里均匀分布。
     for _ in range(n * 400):
         if len(samples) >= n:
             break
-        key = tuple(rng.choices(v, weights=w)[0] if w else rng.choice(v)
-                    for v, w in (axes[k] for k in names))
-        cand = dict(zip(names, key))
-        if any(cand[hi] < cand[lo] for hi, lo in cons):
+        cand = {k: (rng.choices(v, weights=w)[0] if w else rng.choice(v))
+                for k, (v, w) in ((k, axes[k]) for k in names)}
+        # 派生 _m
+        for name, (base, deltas) in DERIVED.items():
+            if name not in picked:
+                continue
+            d = 0 if cand.get("separate_aa", 1) == 0 else rng.choice(deltas)
+            cand[name] = cand[base] - d
+        # 条件钉死
+        for (gate, gval), pins in PIN:
+            if cand.get(gate) == gval:
+                cand.update(pins)
+        for k, v in FIXED.items():
+            cand[k] = v
+        if not _ok(cand):
             rejected += 1
             continue
+        key = tuple(sorted(cand.items()))
         if key in seen:
             continue
         seen.add(key)
         samples.append(cand)
 
     if not samples:
-        raise RuntimeError("no feasible point: CONSTRAINTS exclude everything")
+        raise RuntimeError("no feasible point: constraints exclude everything")
     if len(samples) < n:
         log.warning("feasible region holds only %d distinct points; using all "
                     "of them (asked for %d)", len(samples), n)
     if rejected:
-        log.info("rejected %d draws violating %d order constraint(s)",
-                 rejected, len(cons))
+        log.info("rejected %d draws violating frequency constraints", rejected)
 
     # extra="forbid" + ge/le：拼错或越界在这里就炸，不等到跑完一局。
     for p in samples:
@@ -148,12 +175,19 @@ def get_space_samples() -> list[dict]:
 
     log.info("space: %d axes, %s raw combinations, drew %d points (seed %s)",
              len(axes), total, len(samples), cfg.space_seed)
-    for k, (v, w) in axes.items():
+    for k, (v, _) in axes.items():
+        extra = "  (derived)" if k in DERIVED else ""
         log.info("  %-22s %3d values  %s .. %s%s", k, len(v), v[0], v[-1],
-                 "  (weighted)" if w else "")
-    # 覆盖率：加权和约束都会扭曲边际分布，某个取值没被采到就没法对它下结论。
-    for k in names:
+                 extra)
+    for k in sorted(FIXED):
+        log.info("  %-22s fixed    = %s", k, FIXED[k])
+    # 覆盖率：采样点里实际出现了几个取值、每值几次。
+    for k in sorted(samples[0]):
         c = Counter(p[k] for p in samples)
-        log.info("  coverage %-14s %s", k,
-                 ", ".join(f"{v}×{c[v]}" for v in sorted(c)))
+        if k in SPEC:
+            head = f"{len(c)}/{len(SPEC[k][0])} 值"
+        else:
+            head = f"{len(c)} 个不同值(派生)"
+        log.info("  coverage %-20s %s, 每值 %d~%d 次",
+                 k, head, min(c.values()), max(c.values()))
     return samples

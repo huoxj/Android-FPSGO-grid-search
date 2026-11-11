@@ -49,8 +49,20 @@ space_seed = 24
 # src/fpsgo_params_space.py 的 SPEC / CONSTRAINTS 里——这里改不动它们，
 # 列进来的参数必须在 SPEC 里有准备，否则启动就报错。
 space_params = [
-    "gcc_enable",
-    "limit_cfreq",
+    "limit_cfreq", "limit_rfreq",          # 2.1~2.6G step 0.1G
+    "limit_cfreq_m", "limit_rfreq_m",      # 派生：主轴 - {0, 0.1, 0.2}G
+    "separate_aa",                          # 0/1，决定 _m 与分组是否生效
+    "second_group_num",                     # 0~3；aa=0 时钉死 0
+    "boost_affinity",                       # 0~4
+    "separate_pct_b", "separate_pct_m", "separate_pct_other",   # 80~100
+    "rl_expect_fps_margin",                 # -25~10 step 5
+    "qr_t2wnt_x",                           # -100~100
+    "qr_t2wnt_y_p", "qr_t2wnt_y_n",         # 0~100
+    "rescue_enhance_f",                     # 0~100
+    "filter_frame_kmin",                    # 1~6
+    "ultra_rescue",                         # 0/1
+    "cm_big_cap",                           # 80~100
+    "cm_tdiff",                             # -1e7~1e7 step 1e5
 ]
 
 [power]
