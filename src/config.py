@@ -105,6 +105,22 @@ class PowerConfig(BaseModel):
 
 # =========== Config root ==============
 
+class TpeConfig(BaseModel):
+    """Optuna TPE 逐点搜索（R1B2）。warm start 用 output_dir 里已跑的结果。"""
+    enable: bool = Field(
+        default=False,
+        description="Ask Optuna for each point instead of using the precomputed grid")
+    max_trials: int = Field(
+        default=75, ge=1,
+        description="study 里的总 trial 上限（含 warm start 灌入的历史点）")
+    stop_top_k: int = Field(
+        default=10, ge=2,
+        description="停止判据看达标点里功耗最低的 k 个")
+    stop_power_spread_mw: float = Field(
+        default=500.0, gt=0,
+        description="这 k 个点的功耗跨度低于它即停（粗档没有分辨率了）")
+
+
 class Config(BaseSettings):
 
     output_dir: str = Field(
@@ -227,6 +243,7 @@ class Config(BaseSettings):
     perfetto: PerfettoConfig = PerfettoConfig()
 
     power: PowerConfig = PowerConfig()
+    tpe: TpeConfig = TpeConfig()
 
     # Game specific conf
     sgame: SgameConfig = SgameConfig()

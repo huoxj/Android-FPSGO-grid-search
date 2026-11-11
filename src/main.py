@@ -74,7 +74,9 @@ def main():
 
     # `space_params` = declarative random sampling; `[grid]` = full cartesian
     # product. Space mode wins when both are present.
-    if config.space_params:
+    if config.tpe.enable:
+        grid = []          # TPE 逐点 ask，不需要预生成
+    elif config.space_params:
         grid = get_space_samples()
         if config.repeats != 1:
             log.warning(
@@ -98,6 +100,17 @@ def main():
         seed = random.randrange(2**32)
 
     run_queue = build_run_queue(grid, config.repeats, seed)
+
+    driver = None
+    if config.tpe.enable:
+        from tpe_search import TpeDriver
+        driver = TpeDriver()
+        driver.warm_start()
+        run_queue = [{"params": None, "group": 0}
+                     for _ in range(driver.remaining())]
+        log.info("TPE: %d trials in study, %d left (cap %d)",
+                 len(driver.study.trials), len(run_queue),
+                 config.tpe.max_trials)
     # Fail before charge/warmup: an out-of-range combo would only surface
     # inside the measured run, and every retry burns another full warmup.
     for p in grid:
@@ -121,7 +134,11 @@ def main():
     completed_runs = 0
     skipped_runs = 0
     for i, item in enumerate(run_queue):
-        params = item["params"]
+        trial = None
+        if driver is not None:
+            params, trial = driver.ask()
+        else:
+            params = item["params"]
         g = item["group"]
         log.info("[g%d/%d] [%d/%d] %s", g + 1, config.repeats, i,
                  len(run_queue), _fmt_params(params))
@@ -129,7 +146,7 @@ def main():
         # Occurrence index is the group index: with k existing runs, the
         # occurrences in groups 0..k-1 are already covered and skipped;
         # later groups still run.
-        searched = ckpt_manager.searched_count(params)
+        searched = ckpt_manager.searched_count(params) if driver is None else 0
         if g < searched:
             log.info("[g%d/%d] skip combo (already ran %d/%d)",
                      g + 1, config.repeats, searched, config.repeats)
@@ -155,7 +172,9 @@ def main():
             try:
                 replay_idx = resolve_replay_index(g)
                 run_status.run_start(i, params, g, replay_idx)
-                single_run(device_mgr, ckpt_manager, params, replay_idx)
+                trace_path = single_run(device_mgr, ckpt_manager, params, replay_idx)
+                if driver is not None:
+                    driver.tell(trial, params, trace_path)
                 completed_runs += 1
                 run_status.run_end()
                 break
@@ -194,11 +213,20 @@ def main():
                     log.error("run failed after %d attempts: %s", attempt, e)
                     skipped_runs += 1
                     run_status.skipped()
+                    if driver is not None:
+                        driver.fail(trial)     # 别让 trial 卡在 RUNNING
                     break
                 log.warning("run attempt %d/%d failed: %s (retry in %ds)",
                             attempt, config.run_max_attempts, e, backoff)
                 sleep(backoff)
                 backoff *= 2
+
+        if driver is not None:
+            stop, why = driver.should_stop()
+            log.info("TPE: %s | %s", driver.summary(), why)
+            if stop:
+                log.info("TPE 停止：%s", why)
+                break
 
     log.info("batch finished: completed %d, skipped %d, total %d",
              completed_runs, skipped_runs, len(run_queue))
@@ -339,6 +367,7 @@ def single_run(
             log.warning("cut had to be re-applied %d time(s) during this run%s",
                         cut_watch.rewrites,
                         "; power numbers are polluted" if cut_watch.lost else "")
+        return trace_path
     finally:
         if cut_watch is not None:
             # Stop before restoring: a check in flight would cut the path right

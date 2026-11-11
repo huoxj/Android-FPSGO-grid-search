@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.5.3",
     "opencv-python>=5.0.0.93",
+    "optuna>=5.0.0",
     "pandas>=3.0.6",
     "perfetto>=0.58.2",
     "pydantic>=2.13.5",
