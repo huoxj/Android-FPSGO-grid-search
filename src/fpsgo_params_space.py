@@ -80,7 +80,8 @@ PIN: list[tuple[tuple[str, int], dict[str, int]]] = [
 
 # 频率约束：(高, 低, 最大差值)。差值为 None 表示只要求高 >= 低。
 FREQ_CONSTRAINTS: list[tuple[str, str, int | None]] = [
-    ("limit_rfreq", "limit_cfreq", 2000 * K),   # 上界 2G，当前网格够不着
+    ("limit_rfreq", "limit_cfreq", 2000 * K),      # 上界 2G，当前网格够不着
+    ("limit_rfreq_m", "limit_cfreq_m", 200 * K),   # _m 同步满足 rfreq_m >= cfreq_m
 ]
 
 
@@ -141,12 +142,16 @@ def get_space_samples() -> list[dict]:
             break
         cand = {k: (rng.choices(v, weights=w)[0] if w else rng.choice(v))
                 for k, (v, w) in ((k, axes[k]) for k in names)}
-        # 派生 _m
+        # 派生 _m：差值不能把 _m 拉出基准轴的取值区间
         for name, (base, deltas) in DERIVED.items():
             if name not in picked:
                 continue
-            d = 0 if cand.get("separate_aa", 1) == 0 else rng.choice(deltas)
-            cand[name] = cand[base] - d
+            if cand.get("separate_aa", 1) == 0:
+                cand[name] = cand[base]
+                continue
+            floor = min(SPEC[base][0])
+            ok = [d for d in deltas if cand[base] - d >= floor]
+            cand[name] = cand[base] - (rng.choice(ok) if ok else 0)
         # 条件钉死
         for (gate, gval), pins in PIN:
             if cand.get(gate) == gval:
