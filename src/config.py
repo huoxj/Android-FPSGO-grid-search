@@ -113,6 +113,9 @@ class TpeConfig(BaseModel):
     max_trials: int = Field(
         default=75, ge=1,
         description="study 里的总 trial 上限（含 warm start 灌入的历史点）")
+    stop_on_convergence: bool = Field(
+        default=True,
+        description="达标点的功耗跨度收敛后提前停；关掉就只按 max_trials 跑满")
     stop_top_k: int = Field(
         default=10, ge=2,
         description="停止判据看达标点里功耗最低的 k 个")

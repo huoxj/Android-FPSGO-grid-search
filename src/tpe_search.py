@@ -234,6 +234,8 @@ class TpeDriver:
     def should_stop(self) -> tuple[bool, str]:
         if self.remaining() <= 0:
             return True, f"到达 {self.cfg.max_trials} 局上限"
+        if not self.cfg.stop_on_convergence:
+            return False, f"未开收敛判据，跑满 {self.cfg.max_trials} 局为止"
         good = self.df[self.df.fps_avg >= self.floor]
         k = self.cfg.stop_top_k
         if len(good) < k:

@@ -67,7 +67,8 @@ space_params = [
 
 [tpe]
 enable = true            # 用 Optuna 逐点 ask 代替预生成网格
-max_trials = 75          # 总 trial 上限（含已跑的 warm start 点）
+max_trials = 100         # 总 trial 上限（50 随机 + 50 TPE）
+stop_on_convergence = false   # 不看功耗跨度收敛，跑满为止
 stop_top_k = 10
 stop_power_spread_mw = 500
 
