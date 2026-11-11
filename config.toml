@@ -18,7 +18,7 @@ webui_port = 8787
 # ── 粗档 ──────────────────────────────────────────────
 # 只跑开局 150s（稳定/轻负载段）。用途是筛掉崩坏与高功耗的组合，
 # 区分不出团战掉帧那一类——那需要全长档。
-run_duration = 150
+run_duration = 180
 repeats = 1
 shuffle_seed = 24
 run_max_attempts = 8

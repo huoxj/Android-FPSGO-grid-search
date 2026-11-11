@@ -2,7 +2,11 @@
 import logging
 
 from utils.adb import adb_shell
-from models.fpsgo_params import FpsgoParams
+from models.fpsgo_params import FpsgoParams, _FBT_FIELDS
+
+# per-pid 通道的 "未设置" 哨兵：写 -1 等于不覆盖，读回来是全局生效值。
+_BY_PID_UNSET = -1
+_FBT_NAMES = {n for n, _ in _FBT_FIELDS}
 
 log = logging.getLogger(__name__)
 
@@ -19,11 +23,22 @@ def apply_params(params: dict, package_name: str, check=True):
     # 2. Checking
     if check:
         get_parm = FpsgoParams.read(package_name)
-        # Compare expected (defaults+override) vs readback
+        # Compare expected (defaults+override) vs readback.
+        # 只比对"我们确实写了"的字段：
+        #   * None = 根本没写，写的是设备当前值，没资格比对
+        #   * per-pid 的 -1 = BY_PID_DEFAULT_VAL，内核不当设置，读回是全局生效值
         exp = FpsgoParams(**params).model_dump()
         got = get_parm.model_dump()
-        # print only mismatches
-        bad = {f: (exp[f], got[f]) for f in exp if exp[f] != got[f]}
+
+        def checkable(f, v):
+            if v is None:
+                return False
+            if f in _FBT_NAMES and v == _BY_PID_UNSET:
+                return False
+            return True
+
+        bad = {f: (exp[f], got[f]) for f in exp
+               if checkable(f, exp[f]) and exp[f] != got[f]}
         for f, (w, r) in bad.items():
             log.warning("apply mismatch %s: set=%s read=%s", f, w, r)
         if bad:

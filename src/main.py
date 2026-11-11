@@ -72,9 +72,9 @@ def main():
 
     config = get_config()
 
-    # `[space]` = declarative random sampling; `[grid]` = full cartesian
+    # `space_params` = declarative random sampling; `[grid]` = full cartesian
     # product. Space mode wins when both are present.
-    if config.space:
+    if config.space_params:
         grid = get_space_samples()
         if config.repeats != 1:
             log.warning(
