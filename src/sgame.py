@@ -44,7 +44,10 @@ def sgame_run(params: dict, replay_index: int) -> tuple[Path, list[int], bool]:
     # Start perfetto recording immediately
     proc, trace_tmp_path = start_perfetto_tracing(
         name = conf.perfetto.profile,
-        duration_override=run_dur + 120
+        # 录制 = 30s 引导（timeline 0->30s）+ run_dur 测量窗 + 30s 收尾。
+        # 上游原是 +120（多出 90s 余量）；窗口本身由 RUN_START/RUN_END 界定，
+        # 这里只决定 perfetto 何时自动停。
+        duration_override=run_dur + 60
     )
 
     try:
