@@ -1,0 +1,124 @@
+"""LHS 补点：在已有随机点基础上，让每个自由轴的档位分布尽量均匀。
+
+思路（用户 2026-11-11 定的土办法）：
+  1. 每个自由轴按值域均分 ≤10 个桶（名义轴按档）。
+  2. 每抽一个点，每个轴按「缺口」加权选桶（缺口 = 目标 - 当前），桶内均匀取值。
+     不用固定顺序 —— 轴间组合仍是随机的。
+  3. 抽完做派生（_m）和条件钉死（aa=0 → sgn=0；ba=0 → pct=100），
+     然后**用最终值**更新计数：这样被钉死撑爆的桶会在后续抽取里被自动回避。
+  4. 约束不满足就重抽（rfreq≥cfreq 等）。
+
+这是在当前预算下逼近 LHS 边际均匀性的近似；联合覆盖仍靠随机。
+"""
+from collections import Counter
+
+from fpsgo_params_space import DERIVED, PIN, _ok, SPEC
+from models.fpsgo_params import FpsgoParams
+
+NOMINAL = {"boost_affinity", "separate_aa", "ultra_rescue"}
+GAP_STEPS = (0, 100_000, 200_000)
+DEFICIT_FLOOR = 0.15      # 缺口权重下限，保住随机性
+MAX_REDRAW = 200
+
+
+def gap_name(derived: str) -> str:
+    return f"gap_{derived}"
+
+
+def buckets(axis: str, space_params: list[str]) -> list[list[int]]:
+    if axis.startswith("gap_"):
+        return [[v] for v in GAP_STEPS]
+    vals, _ = SPEC[axis]
+    if axis in NOMINAL:
+        return [[v] for v in vals]
+    b = min(10, len(vals))
+    out = [vals[i * len(vals) // b:(i + 1) * len(vals) // b] for i in range(b)]
+    return [g for g in out if g]
+
+
+def _bidx(bucket_list, v):
+    for i, g in enumerate(bucket_list):
+        if v in g:
+            return i
+    return 0
+
+
+def complete(free: dict, space_params: list[str]) -> dict:
+    """与 tpe_search.complete 同构：派生 _m + 条件钉死 + 定死值。"""
+    from fpsgo_params_space import FIXED
+    p = dict(free)
+    for name, (base, _) in DERIVED.items():
+        if name not in space_params:
+            continue
+        gap = p.pop(gap_name(name), 0)
+        if p.get("separate_aa", 1) == 0:
+            p[name] = p[base]
+        else:
+            gap = max(0, min(gap, p[base] - min(SPEC[base][0])))
+            p[name] = p[base] - gap
+    for (gate, gval), pins in PIN:
+        if p.get(gate) == gval:
+            p.update(pins)
+    p.update(FIXED)
+    return p
+
+
+def plan_topup(existing: list[dict], n_new: int, space_params: list[str],
+               seed: int = 0) -> tuple[list[dict], dict]:
+    """返回 (n_new 个完整参数元组, 统计信息)。"""
+    import random
+    rng = random.Random(seed)
+    free = [a for a in space_params if a in SPEC]
+    gaps = [gap_name(d) for d in DERIVED if d in space_params]
+    axes = free + gaps
+    buck = {a: buckets(a, space_params) for a in axes}
+
+    cnt = {a: Counter() for a in axes}
+    for r in existing:
+        for a in free:
+            cnt[a][_bidx(buck[a], r[a])] += 1
+        for d in DERIVED:
+            g = gap_name(d)
+            if g in cnt:
+                cnt[g][_bidx(buck[g], max(0, r[d[:-2]] - r[d]))] += 1
+
+    total = len(existing) + n_new
+    planned, seen = [], {tuple(sorted(r.items())) for r in existing}
+    for _ in range(n_new):
+        for _try in range(MAX_REDRAW):
+            free_v, gap_v = {}, {}
+            for a in free:
+                bl = buck[a]
+                w = [max(total / len(bl) - cnt[a].get(i, 0), DEFICIT_FLOOR)
+                     for i in range(len(bl))]
+                b = rng.choices(range(len(bl)), weights=w)[0]
+                free_v[a] = rng.choice(bl[b])
+            for g in gaps:
+                bl = buck[g]
+                w = [max(total / len(bl) - cnt[g].get(i, 0), DEFICIT_FLOOR)
+                     for i in range(len(bl))]
+                gap_v[g] = rng.choice(bl[rng.choices(range(len(bl)), weights=w)[0]])
+            cand = complete({**free_v, **gap_v}, space_params)
+            if not _ok(cand):
+                continue
+            try:
+                FpsgoParams(**cand)
+            except Exception:
+                continue
+            k = tuple(sorted(cand.items()))
+            if k in seen:
+                continue
+            seen.add(k)
+            planned.append(cand)
+            for a in free:
+                cnt[a][_bidx(buck[a], cand[a])] += 1
+            for d in DERIVED:
+                g = gap_name(d)
+                if g in cnt:
+                    cnt[g][_bidx(buck[g], max(0, cand[d[:-2]] - cand[d]))] += 1
+            break
+        else:
+            raise RuntimeError("补不出满足约束的新点")
+
+    stats = {a: [cnt[a].get(i, 0) for i in range(len(buck[a]))] for a in axes}
+    return planned, stats

@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "matplotlib>=3.11.2",
     "numpy>=2.5.3",
     "opencv-python>=5.0.0.93",
     "optuna>=5.0.0",
@@ -15,6 +16,7 @@ dependencies = [
     "perfetto>=0.58.2",
     "pydantic>=2.13.5",
     "pydantic-settings>=2.15.0",
+    "scikit-learn>=1.9.1",
 ]
 
 [dependency-groups]
