@@ -122,6 +122,9 @@ class TpeConfig(BaseModel):
     stop_power_spread_mw: float = Field(
         default=500.0, gt=0,
         description="这 k 个点的功耗跨度低于它即停（粗档没有分辨率了）")
+    mutate_every: int = Field(
+        default=5, ge=0,
+        description="每 N 局插一个「变异」点（随机抽一批取离已跑点最远的）；0 = 关")
 
 
 class Config(BaseSettings):

@@ -120,8 +120,11 @@ def legal_gaps(name: str, cand: dict) -> list[int]:
 
 
 def gap_choices(name: str) -> list[int]:
-    """该派生轴 delta 的全部候选（TPE 建分布 / LHS 分桶用）。"""
-    return list(DERIVED[name][1])
+    """该派生轴 delta 的全部候选（TPE 建分布 / LHS 分桶用）。
+
+    含 0：基线轴为"关"（如 uclamp=0）时 PIN 会把派生轴也置 0，delta 就是 0。
+    """
+    return sorted(set(DERIVED[name][1]) | {0})
 
 
 def nearest_gap(name: str, cand: dict, want: int) -> int:

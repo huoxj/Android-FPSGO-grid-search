@@ -9,6 +9,7 @@
     —— 粗档已经没有分辨率再去区分它们了。
 """
 import logging
+import random
 from pathlib import Path
 
 import optuna
@@ -17,7 +18,7 @@ from optuna.distributions import CategoricalDistribution, IntDistribution
 from optuna.trial import create_trial
 
 from config import get_config
-from fpsgo_params_space import (DERIVED, FIXED, PIN, SPEC, gap_choices,
+from fpsgo_params_space import (DERIVED, FIXED, PIN, SPEC, _ok, gap_choices,
                                 nearest_gap)
 from models.fpsgo_params import FpsgoParams
 
@@ -49,8 +50,10 @@ def _dist(name: str):
     if name in NOMINAL:
         return CategoricalDistribution(vals)
     step = vals[1] - vals[0]
-    assert vals == list(range(vals[0], vals[-1] + 1, step)), \
-        f"{name} is not an arithmetic grid: {vals[:5]}..."
+    if vals != list(range(vals[0], vals[-1] + 1, step)):
+        # "0(=关) + 一段等差" 这种取值（limit_uclamp / limit_cfreq2cap）不是等差网格。
+        # 走 categorical：语义上 0 是「关闭」，其余才是「压制档」，本来就是两种 regime。
+        return CategoricalDistribution(vals)
     return IntDistribution(vals[0], vals[-1], step=step)
 
 
@@ -90,12 +93,18 @@ class TpeDriver:
             sampler=optuna.samplers.TPESampler(
                 n_startup_trials=0,      # 已经有 50 个随机点，不需要再随机
                 seed=cfg.space_seed,
-                multivariate=False,      # R1B2：逐维建模，看不见交互
+                multivariate=True,       # 建模轴间交互（R1B5：之前显式关了）
             ),
             storage=f"sqlite:///{self.out / 'study.db'}",
             load_if_exists=True,
         )
         self.df = self._load_metrics()
+        # 每轴的 (min,max)，变异点算归一化距离用
+        self._ranges = {}
+        for a in self.axes:
+            ch = gap_choices(a[4:]) if a.startswith("gap_") else SPEC[a][0]
+            self._ranges[a] = (min(ch), max(ch))
+        self._asked = 0
         self.seen: set = set()
         for _, r in self.df.iterrows():
             try:
@@ -119,10 +128,19 @@ class TpeDriver:
         for f in sorted(self.out.glob("*.json")):
             d = json.loads(f.read_text())
             g = dict(d["grid_params"])
-            # 记录里 _m 是派生值，回填成间距，才能作为 Optuna 的 params
-            for name, (base, _) in DERIVED.items():
+            # 旧轮次的 JSON 里没有本轮新增的轴（那时不在 space_params 里），
+            # 但运行时它们是按模型默认值写进设备的（0 = 关）——补默认值才等价。
+            # 派生轴也要补：coarse-1 那轮它们不在 space_params 里，JSON 自然没有，
+            # 但运行时设备上是模型默认值（0 = 关）。
+            for a in self.axes:
+                key = a[4:] if a.startswith("gap_") else a
+                if key not in g:
+                    g[key] = int(FpsgoParams.model_fields[key].default)
+            # 派生轴存的是最终值，回填成 delta（= 基准 − 派生）才能当 Optuna 的 params。
+            # 注意不能 max(0,..)：limit_ruclamp 的 delta 是负的（= uclamp + 5~30）。
+            for name, (base, *_) in DERIVED.items():
                 if name in g:
-                    g[_gap_name(name)] = max(0, g.get(base, 0) - g[name])
+                    g[_gap_name(name)] = g.get(base, 0) - g[name]
             g["time"] = d["time"][11:19]
             g["trace_path"] = d.get("trace_path", "")
             rows.append(g)
@@ -185,8 +203,75 @@ class TpeDriver:
     def remaining(self) -> int:
         return max(0, self.cfg.max_trials - self.done_trials())
 
+    # ── 变异（防局部最优，R1B5）────────────────────────────────
+    def _random_free(self, rng) -> dict:
+        return {a: rng.choice(gap_choices(a[4:]) if a.startswith("gap_")
+                              else SPEC[a][0]) for a in self.axes}
+
+    def _vec(self, full: dict) -> tuple:
+        """完整参数 -> 采样空间向量：自由轴取值，派生轴取 delta (= 基准 − 派生)。"""
+        out = []
+        for a in self.axes:
+            if a.startswith("gap_"):
+                out.append(float(full[DERIVED[a[4:]][0]] - full[a[4:]]))
+            else:
+                out.append(float(full[a]))
+        return tuple(out)
+
+    def _novelty(self, v: tuple) -> float:
+        """到已跑点的最小归一化欧氏距离。"""
+        best = float("inf")
+        for _, r in self.df.iterrows():
+            s = 0.0
+            for i, a in enumerate(self.axes):
+                lo, hi = self._ranges[a]
+                if hi > lo:
+                    s += ((v[i] - float(r[a])) / (hi - lo)) ** 2
+            best = min(best, s)
+        return best
+
+    def _mutation_point(self, n_draw: int = 400):
+        """变异：随机抽 n_draw 个合法点，取离已跑点最远的那个。
+
+        TPE 的采集函数没有不确定性项（候选从 l(x) 采样），未探索区永远
+        不会为了"降不确定性"被选中 —— 这就是它锁死的原因。这里直接用
+        max-min 距离补上那一项，代价是零模型。
+        """
+        rng = random.Random()
+        best, best_d = None, -1.0
+        for _ in range(n_draw):
+            free = self._random_free(rng)
+            full = complete(free)
+            if not _ok(full):
+                continue
+            try:
+                FpsgoParams(**full)
+            except Exception:
+                continue
+            if self._key(full) in self.seen:
+                continue
+            d = self._novelty(self._vec(full))
+            if d > best_d:
+                best, best_d = free, d
+        return best
+
     def ask(self) -> tuple[dict, object]:
-        """抽一个没跑过的点。重复点标 FAIL 后重抽，避免烧 5 分钟跑同一组。"""
+        """抽一个没跑过的点。重复点标 FAIL 后重抽，避免烧 5 分钟跑同一组。
+
+        每 mutate_every 局改成「变异」点（去未探索区），其余走 TPE。
+        """
+        self._asked += 1
+        every = self.cfg.mutate_every
+        if every and self._asked % every == 0:
+            free = self._mutation_point()
+            if free is not None:
+                # enqueue_trial 是 Optuna「下一个 trial 跑这个点」的正规入口
+                self.study.enqueue_trial(dict(free))
+                trial = self.study.ask()
+                params = complete({a: _suggest(trial, a) for a in self.axes})
+                self.seen.add(self._key(params))
+                log.info("变异点（第 %d 次 ask）：去未探索区", self._asked)
+                return params, trial
         for _ in range(50):
             trial = self.study.ask()
             free = {a: _suggest(trial, a) for a in self.axes}
