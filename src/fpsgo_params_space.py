@@ -74,6 +74,8 @@ DERIVED: dict[str, tuple[str, tuple[int, ...], bool]] = {
     "limit_cfreq_m": ("limit_cfreq", (0, 100 * K, 200 * K), True),
     "limit_rfreq_m": ("limit_rfreq", (0, 100 * K, 200 * K), True),
     "limit_cfreq2cap_m": ("limit_cfreq2cap", (0, 100 * K, 200 * K), True),
+    # 中核容量上限 ≤ 大核，差 0/5/10 个百分点（百分比轴，不用频率步长）
+    "limit_uclamp_m": ("limit_uclamp", (0, 5, 10), True),
     # 救援态天花板比平时态高 5~30：救援时允许放开。delta 取负 → 实际是加法。
     # uclamp=0（不限）时靠 PIN 把 ruclamp 也钉成 0；顶到 99 时 delta 被下面筛空后
     # 回落到与 uclamp 相同。
@@ -163,6 +165,13 @@ def _ok(cand: dict) -> bool:
 def get_space_samples() -> list[dict]:
     """Draw `space_trials` distinct points; fail loudly on a bad axis."""
     cfg = get_config()
+    if cfg.space_mode == "lhs":
+        # 从零生成（existing 为空）：每轴 10 桶、每桶 n/10 个点
+        from lhs_topup import plan_topup          # 局部导入，模块间互相引用
+        plan, _ = plan_topup([], cfg.space_trials, cfg.space_params,
+                             seed=cfg.space_seed or 0)
+        log.info("space_mode=lhs: %d 个点（每轴 10 桶均分）", len(plan))
+        return plan
     picked = list(cfg.space_params)
     axes = _axes()
 

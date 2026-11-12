@@ -6,7 +6,7 @@
 #   3. 去掉冷却/热机/ready 温度门槛，充电改为按需
 #   4. 报告里给出 V = P_avg + λ×max(0, 118−FPS) 排名
 
-output_dir = "gs/coarse-1"
+output_dir = "gs/coarse-2"
 
 # 50 局必须同一张回放，否则不可比（这两个是根级字段，不在 [sgame] 下）
 replay_index_mode = "fixed"
@@ -44,6 +44,8 @@ value_fps_floor = 118.0
 # ── 撒点 ──────────────────────────────────────────────
 space_trials = 50
 space_seed = 24
+# lhs = 每轴分 10 桶、按缺口加权选桶（边际均匀，替代 i.i.d. 随机）
+space_mode = "lhs"
 
 # 只写「这一轮变化哪些参数」。取值集合、权重、参数间的序约束都硬编码在
 # src/fpsgo_params_space.py 的 SPEC / CONSTRAINTS 里——这里改不动它们，
@@ -52,7 +54,7 @@ space_params = [
     "limit_cfreq", "limit_rfreq",          # 2.1~2.6G step 0.1G
     "limit_cfreq_m", "limit_rfreq_m",      # 派生：主轴 - {0, 0.1, 0.2}G
     # 容量天花板（平时态）—— 这才是压住"平时"大核的旋钮
-    "limit_uclamp",                        # 0(不限) + 50~99 %
+    "limit_uclamp", "limit_uclamp_m",      # 0(不限) + 50~99 %；_m 派生 −{0,5,10}
     "limit_ruclamp",                       # 派生：uclamp + 5~30（救援态放开）
     "limit_cfreq2cap", "limit_rfreq2cap",  # 0(不限) + 1.2~2.6G step 0.1G
     "limit_cfreq2cap_m",                   # 派生：主轴 - {0, 0.1, 0.2}G
@@ -72,7 +74,8 @@ space_params = [
 ]
 
 [tpe]
-enable = true            # 用 Optuna 逐点 ask 代替预生成网格
+# 阶段 A：先跑 LHS 的 50 局；跑完把 enable 改回 true 再跑阶段 B（TPE 50 局）
+enable = false           # 用 Optuna 逐点 ask 代替预生成网格
 max_trials = 100         # 总 trial 上限（50 随机 + 50 TPE）
 stop_on_convergence = false   # 不看功耗跨度收敛，跑满为止
 stop_top_k = 10

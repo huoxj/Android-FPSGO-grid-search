@@ -161,6 +161,10 @@ class Config(BaseSettings):
         default=None,
         description="Seed for the space sampler; None = a fresh random seed"
     )
+    space_mode: str = Field(
+        default="random",
+        description="random = i.i.d. 撒点；lhs = 每轴分 10 桶、按缺口加权选桶（边际均匀）"
+    )
     # Ranking score: V = power_mw + lambda * max(0, fps_floor - fps).
     # lambda is the price (mW) of one missing frame; a stricter lambda means
     # "rather spend power than drop a frame".
