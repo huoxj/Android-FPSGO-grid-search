@@ -57,7 +57,7 @@ class FpsgoParams(BaseModel):
         description="Rescue 开关 (0=off, 1=on)",
     )
     blc_boost: int = fbt_field(
-        default=100, ge=0,
+        default=100, ge=0, le=2000,   # 源码 clamp(val, 0, 2000)
         abbr="blc",
         description="BLC boost 值 (百分比或偏移量)",
     )
@@ -136,6 +136,36 @@ class FpsgoParams(BaseModel):
         default=0, ge=0, le=2660000,
         abbr="lim_cm",
         description="中核地板 (kHz)",
+    )
+    # 平时态（jerk == INACTIVE）的容量天花板，单位是 kHz —— 内核用
+    # fbt_cluster_X2Y(..., FREQ, CAP) 换算成"相当于 X 频率的容量"再压 limit_max_cap。
+    # 和 limit_cfreq 互补：limit_cfreq 只在 jerk 态生效（实测占 5~8% 时间），
+    # 这个在**平时**生效，才是"平时压大核"的旋钮。0 = 不限。
+    # 写入范围取自源码 FBT_SYSFS_WRITE_VALUE(..., 0, 4000000)。
+    limit_cfreq2cap: int = sysfs_field(
+        "/sys/kernel/fpsgo/fbt/limit_cfreq2cap",
+        default=0, ge=0, le=4000000,
+        abbr="cap_c",
+        description="平时态容量天花板，按大核频率计 (kHz, 0=不限)",
+    )
+    limit_cfreq2cap_m: int = sysfs_field(
+        "/sys/kernel/fpsgo/fbt/limit_cfreq2cap_m",
+        default=0, ge=0, le=4000000,
+        abbr="cap_cm",
+        description="平时态容量天花板-中核 (kHz, 0=不限, 需 separate_aa)",
+    )
+    # 救援帧（jerk == FIRST）用的是 rfreq2cap 而不是 cfreq2cap，同 limit_ruclamp 的道理。
+    limit_rfreq2cap: int = sysfs_field(
+        "/sys/kernel/fpsgo/fbt/limit_rfreq2cap",
+        default=0, ge=0, le=4000000,
+        abbr="cap_r",
+        description="救援态容量天花板，按大核频率计 (kHz, 0=不限)",
+    )
+    limit_rfreq2cap_m: int = sysfs_field(
+        "/sys/kernel/fpsgo/fbt/limit_rfreq2cap_m",
+        default=0, ge=0, le=4000000,
+        abbr="cap_rm",
+        description="救援态容量天花板-中核 (kHz, 0=不限, 需 separate_aa)",
     )
     # 容量上限（百分比 0-99，源码 limit_uclamp_store 只收 val<100）：每帧 boost 都生效，
     # 不受 minitop/suppress_ceiling 门禁。换算 freq ≈ pct% × 簇最高频点。

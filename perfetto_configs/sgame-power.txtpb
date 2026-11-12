@@ -1,0 +1,76 @@
+# 功耗拆解版配置（在 sgame.txtpb 上新增：GPU 频率 + 分路功耗/能量）
+#
+# 新增项的依据（perfetto 源码）：
+#   devfreq_period_ms  → sys_stats_data_source.cc:588 读 /sys/class/devfreq/*/cur_freq
+#                        MTK Mali 是 devfreq 设备，会被抓到（key = 目录名，如 13000000.mali）
+#   gpufreq_period_ms  → 明确不要：:434 只认 Adreno(kgsl)/Intel/AMD，没有 Mali 分支
+#   collect_power_rails / collect_energy_estimation_breakdown / collect_entity_state_residency
+#                      → android_power_data_source.cc，走 PowerStats HAL
+#                        (android.hardware.power.stats.IPowerStats/default) 的
+#                        getRailInfo/getEnergyData，给的是**分路能量**——
+#                        想找"屏幕/GPU 吃了多少瓦"，这个比亮度数值更直接
+#
+# 体量：devfreq 100ms×300s×设备数，可忽略；rails 每会话若干条。缓冲维持 64MB。
+buffers {
+  size_kb: 65526
+  fill_policy: RING_BUFFER
+}
+
+data_sources {
+  config {
+    name: "linux.sys_stats"
+    sys_stats_config {
+      cpufreq_period_ms: 100
+      devfreq_period_ms: 100          # ← 新增：GPU 频率
+    }
+  }
+}
+
+data_sources {
+  config {
+    name: "linux.sys_stats"
+    sys_stats_config {
+      stat_period_ms: 100
+      stat_counters: STAT_CPU_TIMES
+      cpuidle_period_ms: 100
+    }
+  }
+}
+
+data_sources {
+  config {
+    name: "android.power"
+    android_power_config {
+      battery_poll_ms: 100
+      battery_counters: BATTERY_COUNTER_CURRENT
+      battery_counters: BATTERY_COUNTER_VOLTAGE
+      battery_counters: BATTERY_COUNTER_CHARGE
+      battery_counters: BATTERY_COUNTER_CURRENT_AVG    # ← 新增：平均电流对照
+      collect_power_rails: true                        # ← 新增：分路
+      collect_energy_estimation_breakdown: true        # ← 新增：PowerStats 分路能量
+      collect_entity_state_residency: true             # ← 新增：CPU/GPU 状态驻留
+    }
+  }
+}
+
+data_sources {
+  config {
+    name: "android.surfaceflinger.frametimeline"
+  }
+}
+
+data_sources {
+  config {
+    name: "android.log"
+    android_log_config {
+      log_ids: LID_DEFAULT
+      min_prio: PRIO_INFO
+      filter_tags: "sgame_unity"
+      filter_tags: "grid"
+    }
+  }
+}
+
+duration_ms: 600000
+write_into_file: true
+max_file_size_bytes: 500000000
