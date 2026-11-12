@@ -51,6 +51,12 @@ space_seed = 24
 space_params = [
     "limit_cfreq", "limit_rfreq",          # 2.1~2.6G step 0.1G
     "limit_cfreq_m", "limit_rfreq_m",      # 派生：主轴 - {0, 0.1, 0.2}G
+    # 容量天花板（平时态）—— 这才是压住"平时"大核的旋钮
+    "limit_uclamp",                        # 0(不限) + 50~99 %
+    "limit_ruclamp",                       # 派生：uclamp + 5~30（救援态放开）
+    "limit_cfreq2cap", "limit_rfreq2cap",  # 0(不限) + 1.2~2.6G step 0.1G
+    "limit_cfreq2cap_m",                   # 派生：主轴 - {0, 0.1, 0.2}G
+    "blc_boost",                           # 80~110
     "separate_aa",                          # 0/1，决定 _m 与分组是否生效
     "second_group_num",                     # 0~3；aa=0 时钉死 0
     "boost_affinity",                       # 0~4

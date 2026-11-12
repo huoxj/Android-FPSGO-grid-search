@@ -25,7 +25,6 @@ K = 1000
 FIXED: dict[str, int] = {
     "gcc_enable": 2,        # 定死走 vendor RL
     "heavy_group_num": 1,   # 44 架构建议 1~2，取 1
-    "blc_boost": 100,       # 图里注"不建议调，浪费功耗"
 }
 
 # ── 自由轴：参数名 -> (取值列表, 权重 or None) ────────────────────
@@ -33,9 +32,14 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     # 频率上限（kHz）。2.1~2.6G，步进 0.1G
     "limit_cfreq": (list(range(2100 * K, 2600 * K + 1, 100 * K)), None),
     "limit_rfreq": (list(range(2100 * K, 2600 * K + 1, 100 * K)), None),
-    # 容量上限百分比，0 = 不限（本轮不用）
-    "limit_uclamp": ([0, 50, 60, 70, 80, 90, 99], None),
-    "limit_ruclamp": ([0, 50, 60, 70, 80, 90, 99], None),
+    # 容量上限：百分比，0 = 不限（不是"0% 上限"）。
+    # 平时态用 uclamp，救援帧用 ruclamp —— 只设一个，卡顿期间天花板会被抬回去。
+    "limit_uclamp": ([0] + list(range(50, 100)), None),
+    "limit_ruclamp": ([0] + list(range(55, 100)), None),   # 派生自 uclamp，这里只给形态
+    # 容量上限的"频率等价"写法（kHz）：把簇容量压到相当于 X 频率的容量。
+    # 平时态生效（limit_cfreq 只在 jerk 态生效，实测 5~8% 时间，所以那个轴压不出效果）。
+    "limit_cfreq2cap": ([0] + list(range(1200 * K, 2600 * K + 1, 100 * K)), None),
+    "limit_rfreq2cap": ([0] + list(range(1200 * K, 2600 * K + 1, 100 * K)), None),
     "second_group_num": ([0, 1, 2, 3], None),
     "boost_affinity": ([0, 1, 2, 3, 4], None),
     "separate_aa": ([0, 1], None),
@@ -50,7 +54,7 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
     "expected_fps_margin": ([-30, -20, -10, -1, 0, 10], None),
     # 1 单位 = 0.1 fps。默认 -1 = 未设置 -> per-pid 不覆盖，全局 rl_expect_fps_margin 生效
     "rl_expect_fps_margin": (list(range(-25, 11)), None),
-    "blc_boost": (list(range(90, 101)), None),
+    "blc_boost": (list(range(80, 111)), None),
     # 0 = 不打折（关），所以不扫 0..100：中间值等于掐死。
     # 未指定步长的一律 step 1：TPE 按连续量建模，密网格不会浪费预算。
     "separate_pct_b": (list(range(80, 101)), None),
@@ -63,12 +67,21 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
 }
 
 # ── 派生轴：值 = 基准轴 - delta。不进 space_params 独立采样。────────
-# _m（中核）不超过不带后缀的（大核），差距 0~0.2GHz；
-# separate_aa=0 时差值强制 0（_m 与主轴相同，因为这个条件下 _m 不被使用）。
-DERIVED: dict[str, tuple[str, tuple[int, ...]]] = {
-    "limit_cfreq_m": ("limit_cfreq", (0, 100 * K, 200 * K)),
-    "limit_rfreq_m": ("limit_rfreq", (0, 100 * K, 200 * K)),
+# 元组第 3 位 = 是否受 separate_aa 门禁（_m 系列是，uclamp→ruclamp 不是）。
+DERIVED: dict[str, tuple[str, tuple[int, ...], bool]] = {
+    # _m（中核）不超过不带后缀的（大核），差距 0~0.2GHz；
+    # separate_aa=0 时差值强制 0（_m 与主轴相同，因为这个条件下 _m 不被使用）。
+    "limit_cfreq_m": ("limit_cfreq", (0, 100 * K, 200 * K), True),
+    "limit_rfreq_m": ("limit_rfreq", (0, 100 * K, 200 * K), True),
+    "limit_cfreq2cap_m": ("limit_cfreq2cap", (0, 100 * K, 200 * K), True),
+    # 救援态天花板比平时态高 5~30：救援时允许放开。delta 取负 → 实际是加法。
+    # uclamp=0（不限）时靠 PIN 把 ruclamp 也钉成 0；顶到 99 时 delta 被下面筛空后
+    # 回落到与 uclamp 相同。
+    "limit_ruclamp": ("limit_uclamp", tuple(range(-30, -4)), False),
 }
+
+# 派生轴的合法区间，只在筛 delta 时用（模型里另有 ge/le 兜底）。
+DERIVED_LIMITS: dict[str, tuple[int, int]] = {"limit_ruclamp": (0, 99)}
 
 # ── 条件钉死：(门禁轴, 门禁值) -> {被钉死的轴: 值} ────────────────
 PIN: list[tuple[tuple[str, int], dict[str, int]]] = [
@@ -76,12 +89,16 @@ PIN: list[tuple[tuple[str, int], dict[str, int]]] = [
     (("separate_aa", 0), {"second_group_num": 0}),
     # boost_affinity=0 时没有绑核，b/m 的打折失去意义
     (("boost_affinity", 0), {"separate_pct_b": 100, "separate_pct_m": 100}),
+    # uclamp=0 是"不限"，救援态跟着不限；否则会变成只在卡顿时限流，语义反了
+    (("limit_uclamp", 0), {"limit_ruclamp": 0}),
 ]
 
 # 频率约束：(高, 低, 最大差值)。差值为 None 表示只要求高 >= 低。
 FREQ_CONSTRAINTS: list[tuple[str, str, int | None]] = [
     ("limit_rfreq", "limit_cfreq", 2000 * K),      # 上界 2G，当前网格够不着
     ("limit_rfreq_m", "limit_cfreq_m", 200 * K),   # _m 同步满足 rfreq_m >= cfreq_m
+    # 救援态的容量天花板不低于平时的（否则救援比平时还紧，语义反了）
+    ("limit_rfreq2cap", "limit_cfreq2cap", None),
 ]
 
 
@@ -96,7 +113,7 @@ def _axes() -> dict[str, tuple[list[int], list[float] | None]]:
             f"no value spec for {missing}: add them to SPEC in "
             "fpsgo_params_space.py (the kernel's legal range is not a "
             "search range)")
-    for name, (base, _) in DERIVED.items():
+    for name, (base, *_) in DERIVED.items():
         if name in picked and base not in picked:
             raise ValueError(f"{name} is derived from {base}, "
                              f"so {base} must be in space_params too")
@@ -142,15 +159,17 @@ def get_space_samples() -> list[dict]:
             break
         cand = {k: (rng.choices(v, weights=w)[0] if w else rng.choice(v))
                 for k, (v, w) in ((k, axes[k]) for k in names)}
-        # 派生 _m：差值不能把 _m 拉出基准轴的取值区间
-        for name, (base, deltas) in DERIVED.items():
+        # 派生轴：值 = 基准轴 - delta，再筛掉越界的 delta
+        for name, (base, deltas, aa_gated) in DERIVED.items():
             if name not in picked:
                 continue
-            if cand.get("separate_aa", 1) == 0:
+            if aa_gated and cand.get("separate_aa", 1) == 0:
+                # 分组关闭时 _m 与主轴同值（这个条件下 _m 不被内核使用）
                 cand[name] = cand[base]
                 continue
-            floor = min(SPEC[base][0])
-            ok = [d for d in deltas if cand[base] - d >= floor]
+            lo, hi = DERIVED_LIMITS.get(name, (min(SPEC[base][0]), None))
+            ok = [d for d in deltas
+                  if cand[base] - d >= lo and (hi is None or cand[base] - d <= hi)]
             cand[name] = cand[base] - (rng.choice(ok) if ok else 0)
         # 条件钉死
         for (gate, gval), pins in PIN:

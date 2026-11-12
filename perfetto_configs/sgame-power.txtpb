@@ -1,16 +1,22 @@
-# 功耗拆解版配置（在 sgame.txtpb 上新增：GPU 频率 + 分路功耗/能量）
+# 功耗拆解版配置 v2
 #
-# 新增项的依据（perfetto 源码）：
-#   devfreq_period_ms  → sys_stats_data_source.cc:588 读 /sys/class/devfreq/*/cur_freq
-#                        MTK Mali 是 devfreq 设备，会被抓到（key = 目录名，如 13000000.mali）
-#   gpufreq_period_ms  → 明确不要：:434 只认 Adreno(kgsl)/Intel/AMD，没有 Mali 分支
-#   collect_power_rails / collect_energy_estimation_breakdown / collect_entity_state_residency
-#                      → android_power_data_source.cc，走 PowerStats HAL
-#                        (android.hardware.power.stats.IPowerStats/default) 的
-#                        getRailInfo/getEnergyData，给的是**分路能量**——
-#                        想找"屏幕/GPU 吃了多少瓦"，这个比亮度数值更直接
+# v1 的教训：sys_stats 的 devfreq_period_ms 在设备上没出任何 counter。
+#   - 配置确认送达（trace_config_pbtxt 里有）
+#   - /sys/class/devfreq/* 确实是符号链接、cur_freq 也读得到
+#   - 字段 2021 年就有，不是版本问题
+#   → 不再依赖它，改用内核通用 ftrace 事件（available_events 已确认存在）
 #
-# 体量：devfreq 100ms×300s×设备数，可忽略；rails 每会话若干条。缓冲维持 64MB。
+# GPU 频率：devfreq/devfreq_frequency 被 Perfetto 原生解析
+#   ftrace_parser.cc:4437 ParseDeviceFrequency → 轨道 type='linux_device_frequency'
+#   字段 dev_name / freq / prev_freq（event_info.cc:1533）
+#   查询：INCLUDE PERFETTO MODULE linux.devfreq;
+#         select * from _get_devfreq_counters('*mali*');
+#
+# 分路功耗（collect_power_rails / energy_breakdown）在设备上不可用：
+#   PowerStats HAL 不存在 → power_rail_empty_packet / entity_state_residency_invalid
+#   屏幕/GPU 的瓦数只能靠差分实验（亮度扫描）拆。
+#
+# 亮度：Perfetto 无内建 source；局内不变，开跑前读一次记进 run JSON 即可。
 buffers {
   size_kb: 65526
   fill_policy: RING_BUFFER
@@ -21,7 +27,7 @@ data_sources {
     name: "linux.sys_stats"
     sys_stats_config {
       cpufreq_period_ms: 100
-      devfreq_period_ms: 100          # ← 新增：GPU 频率
+      devfreq_period_ms: 100          # 留作对照：它不出数就说明 sys_stats 这条路废了
     }
   }
 }
@@ -37,6 +43,18 @@ data_sources {
   }
 }
 
+# GPU 频率 + GPU 估算功率（全走 ftrace，available_events 已验证）
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config {
+      ftrace_events: "devfreq/devfreq_frequency"                  # mali / ufshci / dvfsrc 频率变化
+      ftrace_events: "power/gpu_frequency"                        # MTK 自己的 GPU 频率事件（双保险）
+      ftrace_events: "thermal/thermal_power_devfreq_get_power"    # GPU 估算功率 (mW)
+    }
+  }
+}
+
 data_sources {
   config {
     name: "android.power"
@@ -45,10 +63,10 @@ data_sources {
       battery_counters: BATTERY_COUNTER_CURRENT
       battery_counters: BATTERY_COUNTER_VOLTAGE
       battery_counters: BATTERY_COUNTER_CHARGE
-      battery_counters: BATTERY_COUNTER_CURRENT_AVG    # ← 新增：平均电流对照
-      collect_power_rails: true                        # ← 新增：分路
-      collect_energy_estimation_breakdown: true        # ← 新增：PowerStats 分路能量
-      collect_entity_state_residency: true             # ← 新增：CPU/GPU 状态驻留
+      battery_counters: BATTERY_COUNTER_CURRENT_AVG
+      collect_power_rails: false                  # HAL 不存在，关掉免得刷 error
+      collect_energy_estimation_breakdown: false
+      collect_entity_state_residency: false
     }
   }
 }
