@@ -12,13 +12,15 @@
 """
 from collections import Counter
 
-from fpsgo_params_space import DERIVED, PIN, _ok, SPEC
+from fpsgo_params_space import (DERIVED, PIN, SPEC, _ok, gap_choices,
+                                nearest_gap)
 from models.fpsgo_params import FpsgoParams
 
 NOMINAL = {"boost_affinity", "separate_aa", "ultra_rescue"}
-GAP_STEPS = (0, 100_000, 200_000)
 DEFICIT_FLOOR = 0.15      # 缺口权重下限，保住随机性
-MAX_REDRAW = 200
+# 新增 rfreq2cap≥cfreq2cap 后，成对约束让接受率掉到百分之几；
+# 200 次重抽会在尾部偶发失败，放宽到 3000（每次重抽只是一次凑点，成本可忽略）。
+MAX_REDRAW = 3000
 
 
 def gap_name(derived: str) -> str:
@@ -27,7 +29,11 @@ def gap_name(derived: str) -> str:
 
 def buckets(axis: str, space_params: list[str]) -> list[list[int]]:
     if axis.startswith("gap_"):
-        return [[v] for v in GAP_STEPS]
+        deltas = gap_choices(axis[4:])
+        b = min(10, len(deltas))
+        out = [deltas[i * len(deltas) // b:(i + 1) * len(deltas) // b]
+               for i in range(b)]
+        return [g for g in out if g]
     vals, _ = SPEC[axis]
     if axis in NOMINAL:
         return [[v] for v in vals]
@@ -47,15 +53,11 @@ def complete(free: dict, space_params: list[str]) -> dict:
     """与 tpe_search.complete 同构：派生 _m + 条件钉死 + 定死值。"""
     from fpsgo_params_space import FIXED
     p = dict(free)
-    for name, (base, _) in DERIVED.items():
+    for name, (base, *_) in DERIVED.items():
         if name not in space_params:
             continue
-        gap = p.pop(gap_name(name), 0)
-        if p.get("separate_aa", 1) == 0:
-            p[name] = p[base]
-        else:
-            gap = max(0, min(gap, p[base] - min(SPEC[base][0])))
-            p[name] = p[base] - gap
+        want = p.pop(gap_name(name), 0)
+        p[name] = p[base] - nearest_gap(name, p, want)
     for (gate, gval), pins in PIN:
         if p.get(gate) == gval:
             p.update(pins)
@@ -80,7 +82,8 @@ def plan_topup(existing: list[dict], n_new: int, space_params: list[str],
         for d in DERIVED:
             g = gap_name(d)
             if g in cnt:
-                cnt[g][_bidx(buck[g], max(0, r[d[:-2]] - r[d]))] += 1
+                # 实际用的 delta = 基准轴 - 派生轴，要和 complete 里同一口径
+                cnt[g][_bidx(buck[g], r[DERIVED[d][0]] - r[d])] += 1
 
     total = len(existing) + n_new
     planned, seen = [], {tuple(sorted(r.items())) for r in existing}
@@ -115,7 +118,7 @@ def plan_topup(existing: list[dict], n_new: int, space_params: list[str],
             for d in DERIVED:
                 g = gap_name(d)
                 if g in cnt:
-                    cnt[g][_bidx(buck[g], max(0, cand[d[:-2]] - cand[d]))] += 1
+                    cnt[g][_bidx(buck[g], cand[DERIVED[d][0]] - cand[d])] += 1
             break
         else:
             raise RuntimeError("补不出满足约束的新点")

@@ -17,7 +17,8 @@ from optuna.distributions import CategoricalDistribution, IntDistribution
 from optuna.trial import create_trial
 
 from config import get_config
-from fpsgo_params_space import DERIVED, FIXED, PIN, SPEC
+from fpsgo_params_space import (DERIVED, FIXED, PIN, SPEC, gap_choices,
+                                nearest_gap)
 from models.fpsgo_params import FpsgoParams
 
 log = logging.getLogger(__name__)
@@ -27,7 +28,6 @@ optuna.logging.set_verbosity(optuna.logging.WARNING)
 NOMINAL = {"boost_affinity", "separate_aa", "ultra_rescue"}
 
 # 中核间距（kHz）：_m = 主轴 - 间距。0 = 与主轴相同。
-GAP_STEPS = (0, 100_000, 200_000)
 
 
 def _gap_name(derived: str) -> str:
@@ -44,7 +44,7 @@ def _free_axes() -> list[str]:
 
 def _dist(name: str):
     if name.startswith("gap_"):
-        return CategoricalDistribution(GAP_STEPS)
+        return CategoricalDistribution(gap_choices(name[4:]))
     vals, _ = SPEC[name]
     if name in NOMINAL:
         return CategoricalDistribution(vals)
@@ -64,15 +64,11 @@ def _suggest(trial, name: str):
 def complete(free: dict) -> dict:
     """自由轴取值 -> 完整参数元组（派生 _m + 条件钉死 + 定死值）。"""
     p = dict(free)
-    for name, (base, _) in DERIVED.items():
+    for name, (base, *_) in DERIVED.items():
         if name not in get_config().space_params:
             continue
-        gap = p.pop(_gap_name(name), 0)
-        if p.get("separate_aa", 1) == 0:
-            p[name] = p[base]
-        else:
-            gap = max(0, min(gap, p[base] - min(SPEC[base][0])))
-            p[name] = p[base] - gap
+        want = p.pop(_gap_name(name), 0)
+        p[name] = p[base] - nearest_gap(name, p, want)
     for (gate, gval), pins in PIN:
         if p.get(gate) == gval:
             p.update(pins)

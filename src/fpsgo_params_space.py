@@ -102,6 +102,31 @@ FREQ_CONSTRAINTS: list[tuple[str, str, int | None]] = [
 ]
 
 
+def legal_gaps(name: str, cand: dict) -> list[int]:
+    """该派生轴在当前 cand 下允许的 delta 列表（取值 = 基准轴 - delta）。
+
+    aa 门禁命中时只有 0（_m 与主轴同值）；否则筛掉会把结果拉出合法区间的 delta。
+    派生规则只在这里写一次，随机撒点 / LHS 补点 / TPE 三处共用。
+    """
+    base, deltas, aa_gated = DERIVED[name]
+    if aa_gated and cand.get("separate_aa", 1) == 0:
+        return [0]
+    lo, hi = DERIVED_LIMITS.get(name, (min(SPEC[base][0]), None))
+    ok = [d for d in deltas
+          if cand[base] - d >= lo and (hi is None or cand[base] - d <= hi)]
+    return ok or [0]
+
+
+def gap_choices(name: str) -> list[int]:
+    """该派生轴 delta 的全部候选（TPE 建分布 / LHS 分桶用）。"""
+    return list(DERIVED[name][1])
+
+
+def nearest_gap(name: str, cand: dict, want: int) -> int:
+    """把想要的 delta 收进合法集合里。"""
+    return min(legal_gaps(name, cand), key=lambda d: abs(d - want))
+
+
 def _axes() -> dict[str, tuple[list[int], list[float] | None]]:
     picked = [p for p in get_config().space_params]
     if not picked:
@@ -159,18 +184,11 @@ def get_space_samples() -> list[dict]:
             break
         cand = {k: (rng.choices(v, weights=w)[0] if w else rng.choice(v))
                 for k, (v, w) in ((k, axes[k]) for k in names)}
-        # 派生轴：值 = 基准轴 - delta，再筛掉越界的 delta
-        for name, (base, deltas, aa_gated) in DERIVED.items():
+        # 派生轴：值 = 基准轴 - delta（合法 delta 由 legal_gaps 统一裁决）
+        for name, (base, *_) in DERIVED.items():
             if name not in picked:
                 continue
-            if aa_gated and cand.get("separate_aa", 1) == 0:
-                # 分组关闭时 _m 与主轴同值（这个条件下 _m 不被内核使用）
-                cand[name] = cand[base]
-                continue
-            lo, hi = DERIVED_LIMITS.get(name, (min(SPEC[base][0]), None))
-            ok = [d for d in deltas
-                  if cand[base] - d >= lo and (hi is None or cand[base] - d <= hi)]
-            cand[name] = cand[base] - (rng.choice(ok) if ok else 0)
+            cand[name] = cand[base] - rng.choice(legal_gaps(name, cand))
         # 条件钉死
         for (gate, gval), pins in PIN:
             if cand.get(gate) == gval:
