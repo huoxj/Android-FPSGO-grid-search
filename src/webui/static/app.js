@@ -51,6 +51,9 @@ let chart = null;
 let combos = [];            // current combo aggregates
 let plotted = [];           // index of state.runs -> index in the "runs" series
 let flashTimer = 0;
+// 缩放窗口（dataZoom 的 start/end）。render() 是 notMerge 重建 option，
+// 不回填就会被重置——换轴/选点/过滤后缩放还在，靠的就是它。
+let zoomState = null;
 
 // ── helpers ─────────────────────────────────────────────────────────────
 
@@ -489,6 +492,8 @@ function render() {
         z: 7,
       },
     ],
+    // 滚轮缩放 / 拖拽平移；notMerge 重建时用 zoomState 回填
+    dataZoom: [{ type: "inside", xAxisIndex: 0, yAxisIndex: 0, ...(zoomState || {}) }],
   }, { notMerge: true });
 
   hideSpread();
@@ -724,11 +729,13 @@ function initControls() {
   state.y = $("y-axis").value;
   $("x-axis").addEventListener("change", (e) => {
     state.x = e.target.value;
+    zoomState = null;   // 换了指标，百分比缩放在新尺度上没意义
     render();
     renderTable();
   });
   $("y-axis").addEventListener("change", (e) => {
     state.y = e.target.value;
+    zoomState = null;
     render();
     renderTable();
   });
@@ -739,6 +746,7 @@ function initControls() {
     renderTable();
   });
   $("rescan").addEventListener("click", () => load());
+  $("zoom-reset").addEventListener("click", () => { zoomState = null; render(); });
   $("filter").addEventListener("input", renderTable);
 }
 
@@ -755,6 +763,12 @@ function initChart() {
     }
   });
   chart.getZr().on("globalout", () => hideSpread());
+  // 记下缩放窗口，供下一次 render 回填（option 是 notMerge 重建的）
+  chart.on("dataZoom", () => {
+    const dz = (chart.getOption().dataZoom || [])[0];
+    if (dz) zoomState = { start: dz.start, end: dz.end };
+  });
+  chart.getZr().on("dblclick", () => { zoomState = null; render(); });
 
   window.addEventListener("resize", () => {
     chart.resize();
