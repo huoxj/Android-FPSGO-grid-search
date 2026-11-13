@@ -127,6 +127,30 @@ class TpeConfig(BaseModel):
         description="每 N 局插一个「变异」点（随机抽一批取离已跑点最远的）；0 = 关")
 
 
+class SeedConfig(BaseModel):
+    """「先跑种子局、再 TPE」模式（coarse-full-1）。
+
+    与原来的纯 TPE 模式互不干扰：enable=False 时 main.py 走原路径，
+    连 warm start 的时机都不变。打开后先从上一轮挑种子点全长重跑一遍，
+    再让 TPE 基于这批新数据提问（warm start 推迟到第一个 TPE 局之前）。
+    """
+    enable: bool = Field(
+        default=False,
+        description="先跑种子局（从 from_dir 里挑）再 TPE；关掉等于原来的纯 TPE")
+    from_dir: str = Field(
+        default="",
+        description="从哪一轮挑种子：读它的 run JSON 拿参数、metrics_file 拿成绩")
+    metrics_file: str = Field(
+        default="metrics.csv",
+        description="from_dir 里的指标文件名（需含 time/fps_avg/power_avg_mw 列）")
+    min_fps: float = Field(
+        default=118.0,
+        description="只挑平均帧率高于它的点")
+    max_runs: int = Field(
+        default=20, ge=1,
+        description="种子局上限；一层 Pareto 不够就从下一层继续取")
+
+
 class Config(BaseSettings):
 
     output_dir: str = Field(
@@ -254,6 +278,7 @@ class Config(BaseSettings):
 
     power: PowerConfig = PowerConfig()
     tpe: TpeConfig = TpeConfig()
+    seed: SeedConfig = SeedConfig()
 
     # Game specific conf
     sgame: SgameConfig = SgameConfig()

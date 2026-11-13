@@ -6,7 +6,7 @@
 #   3. 去掉冷却/热机/ready 温度门槛，充电改为按需
 #   4. 报告里给出 V = P_avg + λ×max(0, 118−FPS) 排名
 
-output_dir = "gs/coarse-1and2"
+output_dir = "gs/coarse-full-1"
 
 # 50 局必须同一张回放，否则不可比（这两个是根级字段，不在 [sgame] 下）
 replay_index_mode = "fixed"
@@ -15,10 +15,10 @@ replay_index = 0
 log_level = "INFO"
 webui_port = 8787
 
-# ── 粗档 ──────────────────────────────────────────────
-# 只跑开局 150s（稳定/轻负载段）。用途是筛掉崩坏与高功耗的组合，
-# 区分不出团战掉帧那一类——那需要全长档。
-run_duration = 150
+# ── 全长档 ────────────────────────────────────────────
+# 600s = 整段回放。粗档（150s）只覆盖开局最轻的那一段，绝对数不能直接
+# 和第三方的"整局平均"比；这轮把种子点用全长重跑。
+run_duration = 600
 repeats = 1
 shuffle_seed = 24
 run_max_attempts = 8
@@ -73,10 +73,21 @@ space_params = [
     "cm_tdiff",                             # -1e7~1e7 step 1e5
 ]
 
+# ── 种子局：先从上一轮挑点全长重跑，再交给 TPE ────────
+# 挑法：from_dir 里 fps > min_fps 的点，按 Pareto 分层依次取够 max_runs 个。
+# 打开后 main.py 的队列 = 20 个种子局 + 20 个 TPE 局，一条命令跑完。
+# 关掉（enable=false）= 原来的纯 TPE 路径，行为不变。
+[seed]
+enable = true
+from_dir = "gs/coarse-1and2"
+metrics_file = "metrics_full.csv"   # 150 局的全量指标（metrics.csv 只有 100 局）
+min_fps = 118.0
+max_runs = 20
+
 [tpe]
 enable = true            # 用 Optuna 逐点 ask 代替预生成网格
-# 100 = warm start 灌入的 1+2 两轮随机样本；再跑 50 局 TPE
-max_trials = 150
+# 40 = 20 个种子局 + 20 局 TPE（种子也会被 warm start 灌进 study，占额度）
+max_trials = 40
 stop_on_convergence = false   # 不看功耗跨度收敛，跑满为止
 stop_top_k = 10
 stop_power_spread_mw = 500

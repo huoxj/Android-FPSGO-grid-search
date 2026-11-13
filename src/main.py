@@ -101,16 +101,37 @@ def main():
 
     run_queue = build_run_queue(grid, config.repeats, seed)
 
+    # 种子模式（config.seed）：先从上一轮挑点全长重跑，再交给 TPE。
+    # 不开就是原来的路径，一个字都没动。
+    seed_items: list[dict] = []
+    if config.seed.enable:
+        from seed_plan import plan_seeds
+        seed_items = [{"params": p, "group": 0} for p in plan_seeds()]
+
     driver = None
+    tpe_started = not seed_items          # 有种子局时，driver 推迟到第一个 TPE 局才建
     if config.tpe.enable:
-        from tpe_search import TpeDriver
-        driver = TpeDriver()
-        driver.warm_start()
-        run_queue = [{"params": None, "group": 0}
-                     for _ in range(driver.remaining())]
-        log.info("TPE: %d trials in study, %d left (cap %d)",
-                 len(driver.study.trials), len(run_queue),
-                 config.tpe.max_trials)
+        if seed_items:
+            # driver 不能在这里建：TpeDriver.__init__ 要读 output_dir/metrics.csv，
+            # 而那文件要等种子局跑完 report.collect 才有。所以整个 TPE 侧推迟。
+            n_tpe = max(0, config.tpe.max_trials - len(seed_items))
+            run_queue = seed_items + [{"params": None, "group": 0}
+                                      for _ in range(n_tpe)]
+            log.info("种子模式：先 %d 局全长，跑完再 TPE %d 局（max_trials=%d —— "
+                     "种子也占 trial 额度）", len(seed_items), n_tpe,
+                     config.tpe.max_trials)
+        else:
+            from tpe_search import TpeDriver
+            driver = TpeDriver()
+            driver.warm_start()
+            run_queue = [{"params": None, "group": 0}
+                         for _ in range(driver.remaining())]
+            log.info("TPE: %d trials in study, %d left (cap %d)",
+                     len(driver.study.trials), len(run_queue),
+                     config.tpe.max_trials)
+    elif seed_items:
+        run_queue = seed_items            # 只跑种子，不接 TPE
+        log.info("种子模式：%d 局全长（TPE 未开）", len(seed_items))
     # Fail before charge/warmup: an out-of-range combo would only surface
     # inside the measured run, and every retry burns another full warmup.
     for p in grid:
@@ -135,7 +156,12 @@ def main():
     skipped_runs = 0
     for i, item in enumerate(run_queue):
         trial = None
-        if driver is not None:
+        if item["params"] is not None:
+            params = item["params"]           # 种子局：参数写死，不进 TPE
+        elif config.tpe.enable:
+            if not tpe_started:
+                driver = _tpe_start(config)    # 种子局已落盘，现在才建得出来
+                tpe_started = True
             params, trial = driver.ask()
         else:
             params = item["params"]
@@ -146,7 +172,9 @@ def main():
         # Occurrence index is the group index: with k existing runs, the
         # occurrences in groups 0..k-1 are already covered and skipped;
         # later groups still run.
-        searched = ckpt_manager.searched_count(params) if driver is None else 0
+        # 种子局按参数去重（重启后不重跑）；TPE 局由 study 自己记，不查重
+        dedupe = driver is None or item["params"] is not None
+        searched = ckpt_manager.searched_count(params) if dedupe else 0
         if g < searched:
             log.info("[g%d/%d] skip combo (already ran %d/%d)",
                      g + 1, config.repeats, searched, config.repeats)
@@ -173,7 +201,7 @@ def main():
                 replay_idx = resolve_replay_index(g)
                 run_status.run_start(i, params, g, replay_idx)
                 trace_path = single_run(device_mgr, ckpt_manager, params, replay_idx)
-                if driver is not None:
+                if trial is not None:
                     driver.tell(trial, params, trace_path)
                 completed_runs += 1
                 run_status.run_end()
@@ -241,6 +269,25 @@ def main():
     # PyInstaller build sys.executable is the exe itself, so spawning
     # `python -m src.webui` would re-run the whole search.)
     serve(str(Path(config.output_dir).resolve()), config.webui_port)
+
+def _tpe_start(config):
+    """第一个 TPE 局之前：把种子局指标写进 metrics.csv，再建 driver 并 warm start。
+
+    只被种子模式走到；原来的纯 TPE 模式仍是启动即建 + warm start。
+    一条 600s trace 约 0.7s，20 局十几秒。
+    """
+    import report
+    from tpe_search import TpeDriver
+    out = Path(config.output_dir)
+    df = report.collect(str(out))
+    df.to_csv(out / "metrics.csv", index=False)
+    log.info("种子局指标已写 %s（%d 局）", out / "metrics.csv", len(df))
+    driver = TpeDriver()
+    driver.warm_start()
+    log.info("TPE ready: study %d trials，剩 %d",
+             len(driver.study.trials), driver.remaining())
+    return driver
+
 
 def resolve_replay_index(group: int) -> int:
     """Which replay card this run plays.
