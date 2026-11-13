@@ -492,8 +492,12 @@ function render() {
         z: 7,
       },
     ],
-    // 滚轮缩放 / 拖拽平移；notMerge 重建时用 zoomState 回填
-    dataZoom: [{ type: "inside", xAxisIndex: 0, yAxisIndex: 0, ...(zoomState || {}) }],
+    // 滚轮缩放 / 拖拽平移。每轴各自一个 dataZoom（ECharts 的 2D 标准写法）：
+    // 合成一个管两轴时纵向拖拽发涩。filterMode:"none" 让视窗平滑移动、不重算轴范围。
+    dataZoom: [
+      { type: "inside", xAxisIndex: 0, filterMode: "none", ...(zoomState?.[0] || {}) },
+      { type: "inside", yAxisIndex: 0, filterMode: "none", ...(zoomState?.[1] || {}) },
+    ],
   }, { notMerge: true });
 
   hideSpread();
@@ -765,8 +769,8 @@ function initChart() {
   chart.getZr().on("globalout", () => hideSpread());
   // 记下缩放窗口，供下一次 render 回填（option 是 notMerge 重建的）
   chart.on("dataZoom", () => {
-    const dz = (chart.getOption().dataZoom || [])[0];
-    if (dz) zoomState = { start: dz.start, end: dz.end };
+    const dz = chart.getOption().dataZoom || [];
+    if (dz.length) zoomState = dz.map((d) => ({ start: d.start, end: d.end }));
   });
   chart.getZr().on("dblclick", () => { zoomState = null; render(); });
 
