@@ -11,12 +11,14 @@ import status as run_status
 from config import get_config
 from errors import ConfigError, Kind, PreconditionError
 from fpsgo_params_grid import get_grid_samples as get_grid
+from fpsgo_params_space import get_space_samples
 from models.fpsgo_params import FpsgoParams
 from checkpoint import CheckpointMgr
 from device_state import DeviceMgr
 from sgame import sgame_run, RestLockout
 from power import CutWatch, cut_for_measurement, restore_charging
 from warmup import warm_and_ready
+import utils.device_utils as du
 from utils.adb import AdbOffline, adb_shell
 from utils.log import setup as setup_logging, stage, status
 from utils.wait import wait_until
@@ -70,7 +72,16 @@ def main():
 
     config = get_config()
 
-    grid = get_grid()
+    # `[space]` = declarative random sampling; `[grid]` = full cartesian
+    # product. Space mode wins when both are present.
+    if config.space:
+        grid = get_space_samples()
+        if config.repeats != 1:
+            log.warning(
+                "space mode with repeats=%d reruns the same points; set "
+                "repeats=1 unless duplicates are intended", config.repeats)
+    else:
+        grid = get_grid()
 
     # Logging first: checkpoint loading warnings should use the same format.
     log_file = Path(config.output_dir) / "grid_search.log"
@@ -235,9 +246,16 @@ def single_run(
             restore_charging()
         except Exception as e:
             log.warning("could not restore charging before the charge wait: %s", e)
-    device_mgr.wait_for_charge(
-        config.power.charge_target, config.power.charge_wait_max
-    )
+
+    cap = du.read_capacity()
+    if config.power.charge_skip_above and cap >= config.power.charge_skip_above:
+        log.info("battery at %d%% (floor %d%%), skipping the charge wait",
+                 cap, config.power.charge_skip_above)
+        du.toggle_screen(False)   # the charge wait normally does this for us
+    else:
+        device_mgr.wait_for_charge(
+            config.power.charge_target, config.power.charge_wait_max
+        )
 
     # 2. Warm-up burn (screen on at full brightness inside warm_and_ready):
     #    burn the device into the hot band, then coast down through the
@@ -252,18 +270,23 @@ def single_run(
     # 3. Ready gate: screen off, all zones below thresholds, twice.
     #    Charging still on. Bounded: a device that cannot cool used to spin
     #    here forever, and retrying cannot fix the environment.
-    stage("ready")
-    wait_until(
-        "device ready to start a run",
-        device_mgr.ready_for_start_run,
-        config.power.ready_wait_max,
-        interval=5,
-        on_miss=lambda elapsed: status(
-            f"cooling for the ready gate... {elapsed:.0f}s/"
-            f"{config.power.ready_wait_max}s"),
-        kind=Kind.PRECONDITION,
-    )
-    log.info("device ready")
+    if config.power.skip_ready:
+        # Start temperature is noise at our effect scale (see config.py), so
+        # the wait is skipped; the temperature is still saved with each run.
+        log.info("ready gate skipped (power.skip_ready)")
+    else:
+        stage("ready")
+        wait_until(
+            "device ready to start a run",
+            device_mgr.ready_for_start_run,
+            config.power.ready_wait_max,
+            interval=5,
+            on_miss=lambda elapsed: status(
+                f"cooling for the ready gate... {elapsed:.0f}s/"
+                f"{config.power.ready_wait_max}s"),
+            kind=Kind.PRECONDITION,
+        )
+        log.info("device ready")
 
     cut_watch: CutWatch | None = None
     try:

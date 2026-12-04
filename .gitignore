@@ -7,13 +7,11 @@ wheels/
 *.egg-info
 .pyarmor/
 *.spec
-
 # Virtual environments
 .venv
-
 # Config
 config.toml
-
 # Artifacts
 gs/
 vendor/
+*.pyc

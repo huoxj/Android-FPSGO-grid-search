@@ -48,6 +48,18 @@ def _power_stats(tp, lo: int, hi: int) -> dict:
     return out
 
 
+def value_score(row, lam: float, floor: float):
+    """V = P_avg + lam * max(0, floor - fps); None when power is missing.
+
+    One number per run so a batch can be ranked: a config that drops frames
+    pays lam mW per frame, everything else is compared on power alone.
+    """
+    p, f = row.get("power_avg_mw"), row.get("fps_avg")
+    if p is None or pd.isna(p) or f is None or pd.isna(f):
+        return None
+    return float(p) + lam * max(0.0, floor - float(f))
+
+
 def analyze_trace(path: str) -> dict:
     tp_bin = Path("vendor/perfetto") / Path(
         "tp_shell_bin.exe" if os.name == "nt" else "tp_shell_bin"
@@ -244,6 +256,24 @@ def _pareto_lines(df: pd.DataFrame) -> list[str]:
 
 # ── 报告 ────────────────────────────────────────────────────────────────
 
+def _value_section(df: pd.DataFrame) -> list[str]:
+    """Value ranking block; empty when no run carries power data."""
+    lam = get_config().value_lambda
+    floor = get_config().value_fps_floor
+    v = df.apply(lambda r: value_score(r, lam, floor), axis=1)
+    if not v.notna().any():
+        return []
+    d = pd.DataFrame({
+        "time": df["time"],
+        "fps": df["fps_avg"].round(2),
+        "P_avg": df["power_avg_mw"].round(0),
+        "below": (floor - df["fps_avg"]).clip(lower=0).round(2),
+        "V": v.round(0),
+    }).sort_values("V")
+    return ["", f"## value ranking  V = P_avg + {lam:g}×max(0, {floor:g}−FPS)  (best first)",
+            d.fillna("-").to_string(index=False)]
+
+
 def full_report(df: pd.DataFrame, output_dir: str) -> str:
     g_fps, g_jank = df["fps_avg"].mean(), df["jank"].mean()
     L = [
@@ -255,7 +285,7 @@ def full_report(df: pd.DataFrame, output_dir: str) -> str:
         "",
         "## runs  (metrics)",
         _mtable(df),
-        "",
+        *_value_section(df),
         "## runs  (params)",
         _ptable(df),
     ]

@@ -1,0 +1,70 @@
+# grid-search-pipeline — 粗档随机搜索
+#
+# 与 grid-search 的区别：
+#   1. [space] 声明式参数空间 + 随机撒 N 点，取 N 个元组（不跑笛卡尔积）
+#   2. 粗档：run_duration 只管开局一段（不需要 seek，不需要时间对齐）
+#   3. 去掉冷却/热机/ready 温度门槛，充电改为按需
+#   4. 报告里给出 V = P_avg + λ×max(0, 118−FPS) 排名
+
+output_dir = "gs/coarse-1"
+
+# 50 局必须同一张回放，否则不可比（这两个是根级字段，不在 [sgame] 下）
+replay_index_mode = "fixed"
+replay_index = 0
+
+log_level = "INFO"
+webui_port = 8787
+
+# ── 粗档 ──────────────────────────────────────────────
+# 只跑开局 150s（稳定/轻负载段）。用途是筛掉崩坏与高功耗的组合，
+# 区分不出团战掉帧那一类——那需要全长档。
+run_duration = 150
+repeats = 1
+shuffle_seed = 24
+run_max_attempts = 8
+backoff_initial_secs = 15
+
+# 150s 的 run 里 early stop 会在 60s 处误杀，关掉
+early_stop_dur = 60
+early_stop_check_interval = 5
+early_stop_fps_threshold = 0
+
+# 温度门槛不再使用（power.skip_ready 已经跳过；这里留巨大的阈值双保险）
+ready_temp_battery = 1000000
+ready_temp_tsx = 1000000
+ready_temp_soc_max = 1000000
+
+# ── 评分 ──────────────────────────────────────────────
+# 粗档 λ 比全长档更严：掉 1 帧按 750mW 罚。
+# 稳定段的帧率普遍 119+，所以惩罚项只在"崩了"时触发，
+# 粗档实质是按功耗排序 + 剔除崩坏。
+value_lambda = 750.0
+value_fps_floor = 118.0
+
+# ── 撒点 ──────────────────────────────────────────────
+space_trials = 50
+space_seed = 24
+
+# 每条 = 元组的一个维度。字符串是 "lo..hi step s"（整数格子），
+# 列表是显式候选（档位 / flag）。改这里就是改搜索空间。
+[space]
+# limit_cfreq   = "2100000..2800000 step 100000"
+# limit_cfreq_m = "2000000..2600000 step 100000"
+# gcc_enable    = [1, 2]
+
+[power]
+enable = true
+warmup = false          # 不热机
+skip_ready = true       # 不等温度回落
+charge_target = 85
+charge_skip_above = 65  # 电量 >=65% 就不充，直接跑
+charge_wait_max = 3600
+
+[perfetto]
+config_dir = "./perfetto_configs"
+profile = "sgame"
+
+[sgame]
+package_name = "com.tencent.tmgp.sgame"
+package_name_short = "cent.tmgp.sgame"
+resource_dir = "./resources/sgame"

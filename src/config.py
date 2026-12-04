@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel, Field
 from pydantic_settings import (
     BaseSettings, SettingsConfigDict,
@@ -72,6 +74,13 @@ class PowerConfig(BaseModel):
         default=7200,
         description="Max seconds to wait for the charge target"
     )
+    # Topping off is the slow, tapered part of a charge. A coarse 150s run
+    # spends ~1% of the gauge, so re-charging every cycle buys nothing: only
+    # charge when the gauge has fallen below this floor (0 = always charge).
+    charge_skip_above: int = Field(
+        default=0, ge=0, le=100,
+        description="Skip the charge wait when the battery is at/above this %"
+    )
     # The ready gate waits for the device to cool into the run band while the
     # charger is still on. Unbounded before; a device that cannot cool (a hot
     # room, a case, a broken fan) used to stall the batch forever.
@@ -84,6 +93,14 @@ class PowerConfig(BaseModel):
     warmup_secs: int = Field(
         default=900, ge=0,
         description="Warm-up playback cap in seconds (0 = skip)"
+    )
+    # The ready gate waits for the device to cool INTO the run band. With the
+    # thermal policy off, a 9C start-temperature span moves fps by <=0.3fps and
+    # power by ~14mW/C - far below the effects worth optimising - so the wait
+    # costs minutes for nothing. Start temperature is still recorded per run.
+    skip_ready: bool = Field(
+        default=False,
+        description="Skip the cool-down / ready temperature gate"
     )
 
 # =========== Config root ==============
@@ -109,6 +126,32 @@ class Config(BaseSettings):
     grid: dict[str, list] = Field(
         default_factory=dict,
         description="FPSGO param axes for grid search. Key 'a,b' = joint axis"
+    )
+
+    # Declarative space for random sampling (takes precedence over `grid`).
+    # Each entry: "lo..hi step s" (integer grid) or [v1, v2, ...] (enum/flag).
+    space: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Param space for random sampling: 'p' = \"lo..hi step s\" or [v...]"
+    )
+    space_trials: int = Field(
+        default=50, ge=1,
+        description="How many points to draw from `space`"
+    )
+    space_seed: int | None = Field(
+        default=None,
+        description="Seed for the space sampler; None = a fresh random seed"
+    )
+    # Ranking score: V = power_mw + lambda * max(0, fps_floor - fps).
+    # lambda is the price (mW) of one missing frame; a stricter lambda means
+    # "rather spend power than drop a frame".
+    value_lambda: float = Field(
+        default=750.0,
+        description="Penalty in mW per frame below value_fps_floor"
+    )
+    value_fps_floor: float = Field(
+        default=118.0,
+        description="Frame-rate floor used by the value score"
     )
 
     # Per-run replay card index. 'group' = one replay per repeat group
