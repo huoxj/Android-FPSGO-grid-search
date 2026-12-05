@@ -12,8 +12,8 @@
 """
 from collections import Counter
 
-from fpsgo_params_space import (DERIVED, PIN, SPEC, _ok, gap_choices,
-                                nearest_gap)
+from fpsgo_params_space import (DERIVED, PIN, SPEC, _ok, axis_values,
+                                gap_choices, nearest_gap)
 from models.fpsgo_params import FpsgoParams
 
 NOMINAL = {"boost_affinity", "separate_aa", "ultra_rescue"}
@@ -34,7 +34,7 @@ def buckets(axis: str, space_params: list[str]) -> list[list[int]]:
         out = [deltas[i * len(deltas) // b:(i + 1) * len(deltas) // b]
                for i in range(b)]
         return [g for g in out if g]
-    vals, _ = SPEC[axis]
+    vals = axis_values(axis)
     if axis in NOMINAL:
         return [[v] for v in vals]
     b = min(10, len(vals))

@@ -15,6 +15,37 @@ log = logging.getLogger(__name__)
 # strict `<` the two conditions were mutually exclusive and deadlocked.
 READY_TEMP_TOLERANCE = 500
 
+# zone type -> index, resolved once per process (one adb round trip).
+_ZONE_CACHE: dict[str, int] = {}
+
+
+def zone_index(zone_type: str) -> int:
+    """Resolve a thermal zone type to its index, cached.
+
+    Fails loudly: a missing sensor means the ready gate would silently read
+    the wrong thing, so a wrong device config must stop the batch instead.
+    """
+    idx = _ZONE_CACHE.get(zone_type)
+    if idx is not None:
+        return idx
+    idx = du.zone_index_by_type(zone_type)
+    if idx is None:
+        raise RuntimeError(
+            f"thermal zone type {zone_type!r} not found on device "
+            f"(check ready_zone_* in config)"
+        )
+    _ZONE_CACHE[zone_type] = idx
+    return idx
+
+
+def ready_thresholds(config) -> dict[int, int]:
+    """{zone index: ready threshold} for every gated zone."""
+    return {
+        zone_index(config.ready_zone_soc_max): config.ready_temp_soc_max,
+        zone_index(config.ready_zone_tsx): config.ready_temp_tsx,
+        zone_index(config.ready_zone_battery): config.ready_temp_battery,
+    }
+
 class DeviceMgr:
     
     def __init__(self):
@@ -42,7 +73,8 @@ class DeviceMgr:
 
     def read_temps(self) -> dict[str, int]:
         # Same zones as _temperature_okay; for run metadata
-        return {f"zone{z}": du.read_temp(z) for z in (0, 44, 53)}
+        return {f"zone{z}": du.read_temp(z)
+                for z in ready_thresholds(self.config)}
 
     def wait_for_charge(self, target: int, max_secs: int) -> None:
         """Block until the battery gauge reaches target (charger plugged).
@@ -96,14 +128,7 @@ class DeviceMgr:
         """
         Check if the device temperature is okay for a new run
         """
-        # 0: soc_max
-        # 44: tsx_ntc
-        # 53: battery
-        thresholds = {
-            0: self.config.ready_temp_soc_max,
-            44: self.config.ready_temp_tsx,
-            53: self.config.ready_temp_battery,
-        }
+        thresholds = ready_thresholds(self.config)
 
         self.last_temp_check_time = datetime.now()
 

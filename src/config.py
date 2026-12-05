@@ -260,18 +260,32 @@ class Config(BaseSettings):
     # Per-zone ready temperature thresholds (milli-°C), simulating a
     # continuous-run hot state. Defaults are deliberately low/cold: real
     # values are game- and device-specific, see the per-game docs.
-    # zone0=soc_max, zone44=tsx_ntc, zone53=battery
+    # Zones are named by their `type` string, not by index: indices differ
+    # per device (MT6897: battery=53/tsx=44; MT6878: battery=48/tsx=36), and
+    # a stale index reads an unrelated sensor without erroring.
+    ready_zone_soc_max: str = Field(
+        default="soc_max",
+        description="Thermal zone type for the SoC gate"
+    )
+    ready_zone_tsx: str = Field(
+        default="tsx-ntc",
+        description="Thermal zone type for the TSX gate"
+    )
+    ready_zone_battery: str = Field(
+        default="battery",
+        description="Thermal zone type for the battery gate"
+    )
     ready_temp_soc_max: int = Field(
         default=35000,
-        description="Ready threshold for thermal zone 0 (soc_max)"
+        description="Ready threshold for the SoC zone (soc_max)"
     )
     ready_temp_tsx: int = Field(
         default=35000,
-        description="Ready threshold for thermal zone 44 (tsx_ntc)"
+        description="Ready threshold for the TSX zone (tsx-ntc)"
     )
     ready_temp_battery: int = Field(
         default=35000,
-        description="Ready threshold for thermal zone 53 (battery)"
+        description="Ready threshold for the battery zone"
     )
 
     perfetto: PerfettoConfig = PerfettoConfig()

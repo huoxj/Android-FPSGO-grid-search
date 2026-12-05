@@ -18,8 +18,8 @@ from optuna.distributions import CategoricalDistribution, IntDistribution
 from optuna.trial import create_trial
 
 from config import get_config
-from fpsgo_params_space import (DERIVED, FIXED, PIN, SPEC, _ok, gap_choices,
-                                nearest_gap)
+from fpsgo_params_space import (DERIVED, FIXED, PIN, SPEC, _ok, axis_values,
+                                gap_choices, nearest_gap)
 from models.fpsgo_params import FpsgoParams
 
 log = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ def _free_axes() -> list[str]:
 def _dist(name: str):
     if name.startswith("gap_"):
         return CategoricalDistribution(gap_choices(name[4:]))
-    vals, _ = SPEC[name]
+    vals = axis_values(name)
     if name in NOMINAL:
         return CategoricalDistribution(vals)
     step = vals[1] - vals[0]
@@ -102,7 +102,7 @@ class TpeDriver:
         # 每轴的 (min,max)，变异点算归一化距离用
         self._ranges = {}
         for a in self.axes:
-            ch = gap_choices(a[4:]) if a.startswith("gap_") else SPEC[a][0]
+            ch = gap_choices(a[4:]) if a.startswith("gap_") else axis_values(a)
             self._ranges[a] = (min(ch), max(ch))
         self._asked = 0
         self.seen: set = set()
@@ -206,7 +206,7 @@ class TpeDriver:
     # ── 变异（防局部最优，R1B5）────────────────────────────────
     def _random_free(self, rng) -> dict:
         return {a: rng.choice(gap_choices(a[4:]) if a.startswith("gap_")
-                              else SPEC[a][0]) for a in self.axes}
+                              else axis_values(a)) for a in self.axes}
 
     def _vec(self, full: dict) -> tuple:
         """完整参数 -> 采样空间向量：自由轴取值，派生轴取 delta (= 基准 − 派生)。"""

@@ -69,8 +69,9 @@ SPEC: dict[str, tuple[list[int], list[float] | None]] = {
 # ── 派生轴：值 = 基准轴 - delta。不进 space_params 独立采样。────────
 # 元组第 3 位 = 是否受 separate_aa 门禁（_m 系列是，uclamp→ruclamp 不是）。
 DERIVED: dict[str, tuple[str, tuple[int, ...], bool]] = {
-    # _m（中核）不超过不带后缀的（大核），差距 0~0.2GHz；
-    # separate_aa=0 时差值强制 0（_m 与主轴相同，因为这个条件下 _m 不被使用）。
+    # _m 系列落在大核簇的下一档（内核 sec_cap_cluster = max_cap - 1）。
+    # 3-cluster 上那是中核，2-cluster 上就是小核 —— 所以取值合法性要按设备
+    # OPP 表判，见 _secondary_can_take。
     "limit_cfreq_m": ("limit_cfreq", (0, 100 * K, 200 * K), True),
     "limit_rfreq_m": ("limit_rfreq", (0, 100 * K, 200 * K), True),
     "limit_cfreq2cap_m": ("limit_cfreq2cap", (0, 100 * K, 200 * K), True),
@@ -84,6 +85,26 @@ DERIVED: dict[str, tuple[str, tuple[int, ...], bool]] = {
 
 # 派生轴的合法区间，只在筛 delta 时用（模型里另有 ge/le 兜底）。
 DERIVED_LIMITS: dict[str, tuple[int, int]] = {"limit_ruclamp": (0, 99)}
+
+# `_m` 系列里目标簇是「大核下面那一档」的那些派生轴。频率值必须精确落在该簇
+# 的 OPP 表里；落不进去内核会静默就近降档（实测 MT6878：写 2600000 读回 2000000）。
+# 百分比轴（limit_uclamp_m）不受 OPP 约束，不在此列。
+_SECONDARY_TARGETED = {"limit_cfreq_m", "limit_rfreq_m", "limit_cfreq2cap_m"}
+
+
+def _secondary_deltas(base: int, deltas: tuple[int, ...]) -> list[int]:
+    """把 `_m` 的 delta 收窄到「派生值精确命中目标簇 OPP」的那些。
+
+    取整是静默的：写 2600000 到小核（顶频 2000000）会被降到 2000000，不报错。
+    于是 base=2.6G 时 delta 0/100/200 全部落到同一个 2.0G —— 三个档位一种行为，
+    轴上没有任何信息。只保留精确可表达的 delta；一个都不剩就锁 0（退化为主轴）。
+    """
+    import device_caps
+    opps = device_caps.secondary_opps()
+    if opps is None:
+        return list(deltas)
+    exact = [d for d in deltas if (base - d) in opps]
+    return exact or [0]
 
 # ── 条件钉死：(门禁轴, 门禁值) -> {被钉死的轴: 值} ────────────────
 PIN: list[tuple[tuple[str, int], dict[str, int]]] = [
@@ -104,15 +125,61 @@ FREQ_CONSTRAINTS: list[tuple[str, str, int | None]] = [
 ]
 
 
+# ── 频率轴上界必须落在设备真实 OPP 表里 ────────────────────────────
+# SPEC 里的取值范围来自历史机型（大核顶频 2.8G）。换到顶频更低的设备时，
+# 高于该簇顶频的档位会被内核静默就近降档（写 2600000 读回 2000000，不报错），
+# 整条轴上多档变成同一个行为。这里在取值时按设备实测 OPP 裁剪。
+_FREQ_AXES = {
+    "limit_cfreq": "primary",
+    "limit_rfreq": "primary",
+    "limit_cfreq2cap": "primary",
+    "limit_rfreq2cap": "primary",
+}
+
+
+def _device_vals(name: str, vals: list[int]) -> list[int]:
+    """把频率轴取值裁到设备该簇真实拥有的 OPP。
+
+    0 是「不限」哨兵，永远保留。裁剪掉东西要报出来：静默丢档位会让「档位不够」
+    看起来像「参数无效应」。
+    """
+    which = _FREQ_AXES.get(name)
+    if which is None:
+        return vals
+    import device_caps
+    opps = device_caps.primary_opps() if which == "primary" else None
+    if not opps:
+        return vals
+    kept = [v for v in vals if v == 0 or v in opps]
+    if kept != vals:
+        log.info("axis %s trimmed to device OPPs: %d -> %d values (max %d)",
+                 name, len(vals), len(kept), opps[0])
+    return kept
+
+
+def axis_values(name: str) -> list[int]:
+    """该轴在当前设备上的实际取值集合（已按 OPP 裁剪）。"""
+    if name in DERIVED:
+        seg = DERIVED[name][1]
+        return list(seg)
+    return _device_vals(name, list(SPEC[name][0]))
+
+
 def legal_gaps(name: str, cand: dict) -> list[int]:
     """该派生轴在当前 cand 下允许的 delta 列表（取值 = 基准轴 - delta）。
 
     aa 门禁命中时只有 0（_m 与主轴同值）；否则筛掉会把结果拉出合法区间的 delta。
     派生规则只在这里写一次，随机撒点 / LHS 补点 / TPE 三处共用。
+
+    2-cluster 设备上 `_m` 落到小核簇（内核 `sec_cap_cluster = max_cap-1`），
+    主轴 2.1~2.6G 在小核上没有任何 OPP，写进去会被就近降到 2.0G —— 轴退化成
+    常量。这种情况下 delta 只能是 0，让 `_m` 与主轴同值，至少不伪装出自由度。
     """
     base, deltas, aa_gated = DERIVED[name]
     if aa_gated and cand.get("separate_aa", 1) == 0:
         return [0]
+    if name in _SECONDARY_TARGETED:
+        deltas = tuple(_secondary_deltas(cand[base], deltas))
     lo, hi = DERIVED_LIMITS.get(name, (min(SPEC[base][0]), None))
     ok = [d for d in deltas
           if cand[base] - d >= lo and (hi is None or cand[base] - d <= hi)]
@@ -147,7 +214,7 @@ def _axes() -> dict[str, tuple[list[int], list[float] | None]]:
         if name in picked and base not in picked:
             raise ValueError(f"{name} is derived from {base}, "
                              f"so {base} must be in space_params too")
-    return {p: SPEC[p] for p in picked if p in SPEC}
+    return {p: (axis_values(p), SPEC[p][1]) for p in picked if p in SPEC}
 
 
 def space_axes() -> dict[str, list[int]]:
@@ -240,7 +307,7 @@ def get_space_samples() -> list[dict]:
     for k in sorted(samples[0]):
         c = Counter(p[k] for p in samples)
         if k in SPEC:
-            head = f"{len(c)}/{len(SPEC[k][0])} 值"
+            head = f"{len(c)}/{len(axis_values(k))} 值"
         else:
             head = f"{len(c)} 个不同值(派生)"
         log.info("  coverage %-20s %s, 每值 %d~%d 次",

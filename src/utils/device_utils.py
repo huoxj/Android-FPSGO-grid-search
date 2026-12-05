@@ -26,6 +26,25 @@ def read_temp(thermal_zone: int) -> int:
         adb_shell(f"cat {_THERMAL_ZONE_PATH.format(thermal_zone)}")
     )
 
+
+def zone_index_by_type(name: str) -> int | None:
+    """Resolve a thermal zone index from its type string.
+
+    Zone numbers are not stable across devices (this MT6878 has battery at
+    zone48 and tsx at zone36, while the MT6897 tree assumed 53/44), and a
+    wrong index reads a real but unrelated sensor - silently wrong, never an
+    error. Resolve by `type`, and let the caller fail loudly on None.
+    """
+    raw = adb_shell(
+        "for z in /sys/class/thermal/thermal_zone*; do "
+        "echo \"${z##*thermal_zone} $(cat $z/type 2>/dev/null)\"; done"
+    )
+    for line in raw.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[1].strip() == name:
+            return int(parts[0])
+    return None
+
 def read_capacity() -> int:
     # Battery gauge percent
     return int(adb_shell(f"cat {_BATTERY_CAPACITY}"))

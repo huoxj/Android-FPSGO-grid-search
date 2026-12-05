@@ -34,6 +34,7 @@ from time import monotonic, sleep
 import logging
 
 from config import get_config
+from device_state import ready_thresholds
 from errors import Suspend, TransientError
 import utils.device_utils as du
 from utils import ui
@@ -134,11 +135,7 @@ def _game_alive() -> bool:
 
 
 def _burn(conf) -> None:
-    thresholds = {
-        0: conf.ready_temp_soc_max,
-        44: conf.ready_temp_tsx,
-        53: conf.ready_temp_battery,
-    }
+    thresholds = ready_thresholds(conf)
 
     def temps_now() -> dict[int, int]:
         return {z: du.read_temp(z) for z in thresholds}

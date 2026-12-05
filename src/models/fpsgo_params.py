@@ -52,12 +52,14 @@ class FpsgoParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # ── per-pid fbt 通道 ──
+    # 默认值 = 本机 (TECNO CN7c / MT6878) 出厂实测值，不是 MT6897 的历史值。
+    # 只有「未列进 space_params」时才会用到这些默认值；被采样的轴不受影响。
     rescue_enable: int = fbt_field(
-        default=1, ge=0, le=1,
+        default=0, ge=0, le=1,
         description="Rescue 开关 (0=off, 1=on)",
     )
     blc_boost: int = fbt_field(
-        default=100, ge=0, le=2000,   # 源码 clamp(val, 0, 2000)
+        default=0, ge=0, le=2000,   # 源码 clamp(val, 0, 2000)
         abbr="blc",
         description="BLC boost 值 (百分比或偏移量)",
     )
@@ -67,7 +69,7 @@ class FpsgoParams(BaseModel):
         description="QR t2wnt X 偏移",
     )
     qr_t2wnt_y_p: int = fbt_field(
-        default=0, ge=0, le=100,
+        default=100, ge=0, le=100,   # 本机出厂实测 100
         abbr="qr_yp",
         description="QR t2wnt Y 正偏移",
     )
