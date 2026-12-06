@@ -50,12 +50,12 @@ WARMUP_POLL = 10      # seconds between temperature samples
 CONFIRM_SAMPLES = 3   # consecutive above-threshold samples == hot enough
 
 # 4x playback: the speed button only shows once the fight has rolled a bit,
-# its picker then needs one more tap on the 4x entry. Coordinates are the
-# measured ones on the 2720x1224 device, like every other fixed tap.
+# its picker then needs one more tap on the 4x entry. Coordinates measured on
+# the target device (2644x1208 landscape), like every other fixed tap.
 PLAYBACK_RATE = 4
 SPEED_MENU_DELAY = 10         # secs of playback before the button is up
-SPEED_BUTTON = (1880, 1150)   # opens the speed picker
-SPEED_4X = (1880, 1090)       # picks 4x
+SPEED_BUTTON = (1835, 1131)   # opens the speed picker
+SPEED_4X = (1835, 1072)       # picks 4x
 
 # First segment: play a fresh replay up to timeline WARMUP_TIMELINE (content
 # seconds), i.e. ENTRY_PLAY_SECS of wall time at 4x.
@@ -66,7 +66,7 @@ ENTRY_PLAY_SECS = WARMUP_TIMELINE // PLAYBACK_RATE
 # plays that stretch again. Rewinding costs REWIND_TAP_GAP per tap, during
 # which the replay keeps advancing at PLAYBACK_RATE - both come off the
 # window, or every cycle drifts further back through the match.
-BACK_60S = (900, 1150)
+BACK_60S = (867, 1133)
 REWIND_STEPS = 5
 REWIND_STEP_SECS = 60
 REWIND_TAP_GAP = 2

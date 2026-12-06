@@ -30,12 +30,11 @@ class SgameConfig(BaseModel):
 
     resource_dir: str = "./resources/sgame"
 
-    # Replay picker card grid (landscape frame, 2720x1224), measured
-    # on-device: card0 = first card center, 6 per row, 2 visible rows
-    # (repeat <= 12 without scrolling)
+    # Replay picker card grid, measured on TECNO CN7c (2644x1208 landscape):
+    # card0 = first card center, 6 per row, 2 visible rows (repeat <= 12).
     replay_grid: dict = Field(
         default_factory=lambda: {
-            "card0": [560, 487], "dx": 346, "dy": 500, "cols": 6,
+            "card0": [532, 482], "dx": 343, "dy": 480, "cols": 6,
         },
     )
 

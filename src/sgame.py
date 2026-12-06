@@ -279,26 +279,34 @@ def _grid_marker(text: str):
 
 # ========== ui utils ==========
 
+# Landscape screenshot size on the target device (TECNO CN7c / MT6878).
+# Screenshots and every fixed tap below are in this frame -- confirmed with
+# `adb exec-out screencap`: 2644 x 1208, NOT the 2720x1224 of the MT6897 tree.
+FRAME_W, FRAME_H = 2644, 1208
+
 _patterns: dict[str, ui.UiSpec] = {
-    "start":       (np.empty((0, 0)), (0, 0, 2720, 1224), 0.90),
-    "replay":      (np.empty((0, 0)), (1863, 0, 2096, 172), 0.85),
-    "back_arrow":  (np.empty((0, 0)), (0, 0, 2720, 1224), 0.85),
-    "close_x":     (np.empty((0, 0)), (0, 0, 2720, 1224), 0.85),
+    "start":       (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.90),
+    "replay":      (np.empty((0, 0)), (1820, 0, 2046, 158), 0.85),
+    "back_arrow":  (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.85),
+    "close_x":     (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.85),
     # Health-system rest reminder banner + its 确定 button. Match threshold
     # 0.85 for headroom against popup animation; the "帮助" button looks
     # similar to 确定 (second-best 0.50 vs 1.00 on the reference frame)
-    "resting":     (np.empty((0, 0)), (0, 0, 2720, 1224), 0.85),
-    "resting_ok":  (np.empty((0, 0)), (0, 0, 2720, 1224), 0.85),
+    # NOTE: resting / resting_ok / promo_close templates are still the
+    # MT6897 ones -- placeholders until they show up on this device.
+    "resting":     (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.85),
+    "resting_ok":  (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.85),
     # 赛事/直播推广弹窗的发光 X 关闭键（53x53 原尺寸截取）。阈值放 0.80：
     # 弹窗有淡入动画，且背后是视频画面，比对静态 UI 更容易漂。
-    "promo_close": (np.empty((0, 0)), (0, 0, 2720, 1224), 0.80),
+    "promo_close": (np.empty((0, 0)), (0, 0, FRAME_W, FRAME_H), 0.80),
 }
 
+# Measured on the target device (2026-12-05).
 _fixed_centers = {
-    "start":       (1354, 955),
-    "replay":      (1979, 68),
-    "local_tab":   (258, 836),
-    "confirm":     (1570, 866),
+    "start":       (1318, 939),
+    "replay":      (1933, 73),
+    "local_tab":   (233, 824),
+    "confirm":     (1530, 853),
 }
 
 def _tap_replay_card(index: int):
