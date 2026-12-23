@@ -25,6 +25,13 @@ K = 1000
 FIXED: dict[str, int] = {
     "gcc_enable": 2,        # 定死走 vendor RL
     "heavy_group_num": 1,   # 44 架构建议 1~2，取 1
+    # 本轮不搜、但模型默认 None 的字段：不显式写就会继承上一局/设备的残留值。
+    # 这里钉死到内核/设备默认值（pct_b/m=0 不打折；pct_other 默认 100）。
+    "separate_pct_b": 0,
+    "separate_pct_m": 0,
+    "separate_pct_other": 100,
+    "ultra_rescue": 0,
+    "cm_tdiff": 1_000_000,
 }
 
 # ── 自由轴：参数名 -> (取值列表, 权重 or None) ────────────────────
