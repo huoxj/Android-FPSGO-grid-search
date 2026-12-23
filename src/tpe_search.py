@@ -126,6 +126,8 @@ class TpeDriver:
         import json
         rows = []
         for f in sorted(self.out.glob("*.json")):
+            if f.name.endswith(".metrics.json"):
+                continue
             d = json.loads(f.read_text())
             g = dict(d["grid_params"])
             # 旧轮次的 JSON 里没有本轮新增的轴（那时不在 space_params 里），
